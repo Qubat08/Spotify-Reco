@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAccessToken } from "@/lib/session";
 import { nextReco } from "@/lib/reco";
+import { RateLimitError } from "@/lib/spotify";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +12,7 @@ export async function GET(req: NextRequest) {
   try {
     return NextResponse.json({ reco: await nextReco(token, style) });
   } catch (e) {
+    if (e instanceof RateLimitError) return NextResponse.json({ error: e.message, retryAfter: e.retryAfter }, { status: 429 });
     return NextResponse.json({ error: String(e) }, { status: 500 });
   }
 }

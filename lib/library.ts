@@ -1,14 +1,15 @@
 // Tout ce que tu as déjà dans Spotify et qu'on ne doit jamais te proposer :
 // tous tes titres likés et le contenu de la playlist « Spotify Reco – Coups de cœur ».
-// Gardé en mémoire 10 min (la bibliothèque peut compter des milliers de titres).
-import { spotifyGet } from "./spotify";
+// Gardée en mémoire 2 h (la relire coûte 1 appel Spotify par tranche de 50 titres likés) ;
+// entre-temps, les titres likés récemment sont vérifiés à part (voir notInLibrary).
+import { spotifyGet, spotifyFetch, RateLimitError } from "./spotify";
 import { trackKey } from "./feedback";
 
 type T = { id: string | null; name: string; artists?: { name: string }[] } | null;
 type Page<I> = { items: I[]; next: string | null };
 export type Library = { ids: Set<string>; keys: Set<string> };
 
-const TTL = 10 * 60 * 1000;
+const TTL = 2 * 60 * 60 * 1000;
 const g = globalThis as unknown as { __library?: { at: number; playlistId?: string; lib: Library } };
 
 function add(lib: Library, t: T) {
@@ -54,8 +55,25 @@ export async function readLibrary(token: string, playlistId?: string): Promise<L
   return lib;
 }
 
-// Après un retrait de la playlist : on relira la bibliothèque à la prochaine demande.
-export function forgetLibrary() { g.__library = undefined; }
+// Après un retrait de la playlist : le titre reste connu (il ne sera pas reproposé), rien à relire.
+export function forgetLibrary() { /* volontairement vide : éviter de tout relire (économie d'appels) */ }
+
+// Vérifie en un seul appel (50 titres max) lesquels sont déjà dans tes titres likés Spotify.
+export async function notInLibrary(token: string, ids: string[]): Promise<Set<string>> {
+  const keep = new Set(ids);
+  if (!ids.length) return keep;
+  try {
+    const chunk = ids.slice(0, 50);
+    let res = await spotifyFetch("GET", `/me/library/contains?uris=${encodeURIComponent(chunk.map((id) => `spotify:track:${id}`).join(","))}`, token);
+    if (res.status === 404 || res.status === 405 || res.status === 400) res = await spotifyFetch("GET", `/me/tracks/contains?ids=${chunk.join(",")}`, token);
+    if (!res.ok) return keep;
+    const flags = (await res.json()) as boolean[];
+    chunk.forEach((id, i) => { if (flags[i]) keep.delete(id); });
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
+  }
+  return keep;
+}
 
 // Après un like ou un ajout à la playlist, on complète le cache sans tout relire.
 export function rememberInLibrary(id: string, artist: string, name: string) {

@@ -423,3 +423,11 @@ kbd { font-family: inherit; font-size: 0.72rem; padding: 1px 6px; border-radius:
 .new-form { display: flex; gap: 8px; padding: 8px; }
 .new-form .input { padding: 10px 14px; }
 @keyframes fade-in { from { opacity: 0; } }
+
+/* ---------- Pause imposée par Spotify ---------- */
+.pause-banner {
+  margin-bottom: 24px; padding: 12px 18px; border-radius: 14px; font-size: 0.9rem; line-height: 1.5;
+  color: #ffd9a0; background: rgba(255, 170, 60, 0.10); border: 1px solid rgba(255, 170, 60, 0.25);
+}
+.pause-card { width: min(520px, 100%); text-align: center; }
+.pause-card p { margin: 8px 0 16px; }

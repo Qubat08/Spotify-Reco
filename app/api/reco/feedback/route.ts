@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAccessToken } from "@/lib/session";
 import { nextReco, type Reco } from "@/lib/reco";
 import { updateFeedback } from "@/lib/feedback";
+import { RateLimitError } from "@/lib/spotify";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,7 @@ export async function POST(req: NextRequest) {
   try {
     return NextResponse.json({ reco: await nextReco(token, style), likes });
   } catch (e) {
+    if (e instanceof RateLimitError) return NextResponse.json({ error: e.message, retryAfter: e.retryAfter, likes }, { status: 429 });
     return NextResponse.json({ error: String(e) }, { status: 500 });
   }
 }

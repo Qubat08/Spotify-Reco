@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { appUrl, exchangeCode } from "@/lib/spotify";
+import { appUrl, exchangeCode, clearSpotifyCache } from "@/lib/spotify";
 import { COOKIE_OPTS } from "@/lib/session";
 
 export async function GET(req: NextRequest) {
@@ -12,6 +12,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(home);
   }
   const t = await exchangeCode(code);
+  clearSpotifyCache();
   const res = NextResponse.redirect(home);
   res.cookies.delete("sp_state");
   res.cookies.set("sp_access", t.access_token, { ...COOKIE_OPTS, maxAge: t.expires_in - 60 });

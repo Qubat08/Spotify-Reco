@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { getAccessToken } from "@/lib/session";
-import { spotifyGet } from "@/lib/spotify";
+import { RateLimitError, spotifyCooldownUntil } from "@/lib/spotify";
+import { pauseEnd } from "@/lib/pause";
 import { readProfile } from "@/lib/profile";
-import { readTaste, pickImage } from "@/lib/taste";
+import { readTaste, readMe, pickImage, type Me } from "@/lib/taste";
 import { PlayableTrack } from "./player";
 import Nav from "./nav";
 import { appUri } from "@/lib/links";
 
-type Me = { display_name: string; images?: { url: string; width?: number | null }[] };
 
 export const dynamic = "force-dynamic";
 
@@ -43,17 +43,39 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
     );
   }
 
-  const [me, taste, profile] = await Promise.all([
-    spotifyGet<Me>("/me", token),
-    readTaste(token),
-    readProfile(),
-  ]);
+  let me: Me, taste: Awaited<ReturnType<typeof readTaste>>;
+  const profile = await readProfile();
+  try {
+    [me, taste] = await Promise.all([readMe(token), readTaste(token)]);
+  } catch (e) {
+    if (!(e instanceof RateLimitError)) throw e;
+    // Pause Spotify et aucune copie de tes goûts : simple message.
+    return (
+      <>
+        <Nav />
+        <main className="landing">
+          <div className="card" style={{ maxWidth: 520, textAlign: "center" }}>
+            <h2>Spotify a mis le site en pause ☕</h2>
+            <p>Trop de demandes en peu de temps. Ça repart {pauseEnd(e.retryAfter)}.</p>
+            <div style={{ marginTop: 16 }}><a className="btn secondary" href="/">Réessayer</a></div>
+          </div>
+        </main>
+      </>
+    );
+  }
   const firstName = me.display_name?.split(" ")[0] ?? "";
 
   return (
     <>
       <Nav active="home" user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
       <main>
+        {(taste.copyFrom || spotifyCooldownUntil() > 0) && (
+          <div className="pause-banner">
+            ⏸ Spotify a mis le site en pause {spotifyCooldownUntil() ? pauseEnd((spotifyCooldownUntil() - Date.now()) / 1000) : ""} (trop de requêtes).
+            {taste.copyFrom ? ` Les données affichées datent du ${new Date(taste.copyFrom).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}.` : ""}
+            {" "}La lecture et les découvertes reprendront ensuite toutes seules.
+          </div>
+        )}
         <section className="hero">
           <span className="eyebrow">Ton espace</span>
           <h1>Salut <span className="gradient-text">{firstName}</span> 👋</h1>
