@@ -234,10 +234,20 @@ main.narrow { max-width: 760px; }
 .ctrl.main:hover { transform: scale(1.06); color: #000; }
 .progress-row { display: flex; align-items: center; gap: 10px; width: 100%; }
 .time { font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; text-align: center; }
-.progress { flex: 1; height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.15); cursor: pointer; position: relative; }
-.progress:hover { height: 6px; }
-.progress-fill { height: 100%; border-radius: 99px; background: var(--text); }
-.progress:hover .progress-fill { background: var(--accent); }
+/* Curseurs (position et volume) */
+.slider {
+  -webkit-appearance: none; appearance: none; height: 4px; border-radius: 99px; cursor: pointer; margin: 0;
+  background: linear-gradient(to right, var(--text) var(--pct, 0%), rgba(255, 255, 255, 0.15) var(--pct, 0%));
+}
+.slider:hover { background: linear-gradient(to right, var(--accent) var(--pct, 0%), rgba(255, 255, 255, 0.2) var(--pct, 0%)); }
+.slider:disabled { cursor: default; opacity: 0.5; }
+.slider::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; opacity: 0; transition: opacity 0.15s ease; }
+.slider:hover::-webkit-slider-thumb, .slider:focus-visible::-webkit-slider-thumb { opacity: 1; }
+.slider::-moz-range-thumb { width: 12px; height: 12px; border: none; border-radius: 50%; background: #fff; }
+.slider.progress { flex: 1; }
+.slider.volume { width: 96px; }
+.np-right { gap: 6px; align-items: center; }
+.np-right .ctrl { font-size: 1rem; }
 .player-notice {
   max-width: 1120px; margin: 0 auto 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   font-size: 0.85rem; color: #ffd9a0; background: rgba(255, 170, 60, 0.10); border: 1px solid rgba(255, 170, 60, 0.25);
@@ -247,7 +257,7 @@ main.narrow { max-width: 760px; }
 @media (max-width: 700px) {
   .player-inner.sdk { grid-template-columns: 1fr auto; }
   .player-inner.sdk .controls { grid-column: 1 / -1; grid-row: 2; }
-  .np-right { display: none; }
+  .np-right .slider.volume, .np-right .track-open { display: none; }
 }
 body:has(.player-bar.open) main { padding-bottom: 140px; }
 

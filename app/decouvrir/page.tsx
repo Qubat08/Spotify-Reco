@@ -3,7 +3,6 @@ import { getAccessToken } from "@/lib/session";
 import { spotifyGet } from "@/lib/spotify";
 import { pickImage } from "@/lib/taste";
 import { readFeedback, liked } from "@/lib/feedback";
-import { PlayerProvider } from "../player";
 import Nav from "../nav";
 import Discover from "./discover";
 
@@ -18,12 +17,12 @@ export default async function DecouvrirPage() {
   const likes = liked(fb).map((a) => ({ id: a.id, name: a.name, artist: a.artist, album: "", url: a.url, image: a.image, why: a.why }));
 
   return (
-    <PlayerProvider>
+    <>
       <Nav active="discover" user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
       <main>
         <Discover initialLikes={likes} playlistUrl={fb.playlistId ? `https://open.spotify.com/playlist/${fb.playlistId}` : null}
           pendingInPlaylist={liked(fb).filter((a) => !fb.inPlaylist.includes(a.id)).length} />
       </main>
-    </PlayerProvider>
+    </>
   );
 }

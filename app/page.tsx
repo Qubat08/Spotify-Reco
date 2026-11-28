@@ -3,7 +3,7 @@ import { getAccessToken } from "@/lib/session";
 import { spotifyGet } from "@/lib/spotify";
 import { readProfile } from "@/lib/profile";
 import { readTaste, pickImage } from "@/lib/taste";
-import { PlayerProvider, PlayableTrack } from "./player";
+import { PlayableTrack } from "./player";
 import Nav from "./nav";
 
 type Me = { display_name: string; images?: { url: string; width?: number | null }[] };
@@ -50,7 +50,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   const firstName = me.display_name?.split(" ")[0] ?? "";
 
   return (
-    <PlayerProvider>
+    <>
       <Nav active="home" user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
       <main>
         <section className="hero">
@@ -154,6 +154,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
           <Link className="btn lg" href="/decouvrir">Découvrir →</Link>
         </section>
       </main>
-    </PlayerProvider>
+    </>
   );
 }
