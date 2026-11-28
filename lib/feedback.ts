@@ -10,6 +10,7 @@ export type Answer = {
   url: string;
   liked: boolean;
   why: string;           // pourquoi il avait été proposé
+  style?: string;        // style choisi sur la page Découvrir (absent = mode « Pour toi »)
   at: string;
 };
 

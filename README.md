@@ -18,7 +18,7 @@ avec des recommandations fournies par Last.fm.
 1. Mise en place et connexion Spotify ✅
 2. Lecture de tes goûts (top artistes/titres, titres likés) + questions de départ (styles écoutés, style à bannir…) ✅
 3. Boucle « j'aime / j'aime pas » avec Last.fm (page Découvrir), lecteur Spotify intégré, ajout à une playlist ✅
-4. Recommandations par style
+4. Recommandations par style (pastilles ou n'importe quel style Last.fm, ex. « shoegaze ») ✅
 
 ## Où sont stockées tes données ?
 

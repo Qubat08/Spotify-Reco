@@ -1,23 +1,42 @@
 "use client";
 // Boucle de découverte : une carte à la fois, « j'aime / j'aime pas / passer », lecture automatique.
+// Deux modes : « Pour toi » (tes goûts en général) ou un style précis (pastille ou texte libre).
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Reco } from "@/lib/reco";
 import { usePlayer, PlayableTrack } from "../player";
 
-type Liked = Reco;
+const STYLE_KEY = "spotifyReco.style";
+const CUSTOM_KEY = "spotifyReco.customStyles";
+const load = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+const save = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* stockage indisponible */ } };
 
-export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist }: { initialLikes: Liked[]; playlistUrl: string | null; pendingInPlaylist: number }) {
+type Props = {
+  initialLikes: Reco[];
+  playlistUrl: string | null;
+  pendingInPlaylist: number;
+  styles: string[];             // pastilles proposées (tes styles d'abord, styles bannis retirés)
+  initialStyle: string | null;  // ?style=… dans l'adresse
+};
+
+export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist, styles, initialStyle }: Props) {
   const { current, playing, play } = usePlayer();
+  const [style, setStyle] = useState<string | null>(initialStyle);
+  const [custom, setCustom] = useState<string[]>([]);
+  const [typed, setTyped] = useState("");
+  const [tagCheck, setTagCheck] = useState<{ busy: boolean; msg: string | null; similar: string[] }>({ busy: false, msg: null, similar: [] });
   const [reco, setReco] = useState<Reco | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [anim, setAnim] = useState<"" | "out-left" | "out-right" | "out-down" | "in">("in");
-  const [likes, setLikes] = useState<Liked[]>(initialLikes);
+  const [likes, setLikes] = useState<Reco[]>(initialLikes);
   const [sessionLikes, setSessionLikes] = useState(0);
   const [pending, setPending] = useState(pendingInPlaylist);
   const [playlist, setPlaylist] = useState<{ url: string | null; busy: boolean; msg: string | null }>({ url: playlistUrl, busy: false, msg: null });
   const interacted = useRef(false); // le navigateur n'autorise le son qu'après un premier clic
   const busy = useRef(false);
+  const styleRef = useRef(style);
+  styleRef.current = style;
+  const requestId = useRef(0); // ignore les réponses d'un style qu'on vient de quitter
 
   const show = useCallback((r: Reco | null) => {
     setReco(r);
@@ -25,25 +44,74 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist 
     if (r && interacted.current) play(r, [r]);
   }, [play]);
 
-  useEffect(() => {
-    fetch("/api/reco/next").then((r) => r.json()).then((d) => {
+  const loadFirst = useCallback((s: string | null) => {
+    const id = ++requestId.current;
+    setLoading(true); setError(null); setReco(null);
+    fetch(`/api/reco/next${s ? `?style=${encodeURIComponent(s)}` : ""}`).then((r) => r.json()).then((d) => {
+      if (id !== requestId.current) return;
       if (d.error) setError(d.error); else show(d.reco);
-    }).catch(() => setError("Impossible de charger les découvertes.")).finally(() => setLoading(false));
+    }).catch(() => { if (id === requestId.current) setError("Impossible de charger les découvertes."); })
+      .finally(() => { if (id === requestId.current) setLoading(false); });
+  }, [show]);
+
+  // Au premier affichage : style de l'adresse, sinon le dernier choisi.
+  useEffect(() => {
+    try { setCustom(JSON.parse(load(CUSTOM_KEY) ?? "[]")); } catch { /* ignoré */ }
+    const s = initialStyle ?? load(STYLE_KEY);
+    setStyle(s || null);
+    loadFirst(s || null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const chooseStyle = (s: string | null) => {
+    if (s === style) return;
+    setStyle(s);
+    save(STYLE_KEY, s);
+    const url = s ? `/decouvrir?style=${encodeURIComponent(s)}` : "/decouvrir";
+    window.history.replaceState(null, "", url);
+    setTagCheck({ busy: false, msg: null, similar: [] });
+    loadFirst(s);
+  };
+
+  async function submitTyped(e: React.FormEvent) {
+    e.preventDefault();
+    const q = typed.trim();
+    if (!q) return;
+    setTagCheck({ busy: true, msg: null, similar: [] });
+    try {
+      const r = await fetch(`/api/reco/tag?q=${encodeURIComponent(q)}`).then((r) => r.json());
+      if (!r.ok) { setTagCheck({ busy: false, msg: `Style inconnu sur Last.fm : « ${q} ».`, similar: r.similar ?? [] }); return; }
+      const name = q.toLowerCase();
+      const next = [name, ...custom.filter((c) => c !== name)].slice(0, 6);
+      setCustom(next); save(CUSTOM_KEY, JSON.stringify(next));
+      setTyped("");
+      chooseStyle(name);
+    } catch {
+      setTagCheck({ busy: false, msg: "Vérification impossible, réessaie.", similar: [] });
+    }
+  }
+
+  const removeCustom = (c: string) => {
+    const next = custom.filter((x) => x !== c);
+    setCustom(next); save(CUSTOM_KEY, JSON.stringify(next));
+    if (style === c) chooseStyle(null);
+  };
 
   const answer = useCallback(async (liked: boolean | null) => {
     if (!reco || busy.current) return;
     busy.current = true;
     interacted.current = true;
+    const id = requestId.current;
     setAnim(liked === true ? "out-right" : liked === false ? "out-left" : "out-down");
     if (liked) { setLikes((l) => [reco, ...l.filter((x) => x.id !== reco.id)]); setSessionLikes((n) => n + 1); setPending((n) => n + 1); }
     const wait = new Promise((r) => setTimeout(r, 260));
     try {
       const [res] = await Promise.all([
-        fetch("/api/reco/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ track: reco, liked }) }).then((r) => r.json()),
+        fetch("/api/reco/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ track: reco, liked, style: styleRef.current }) }).then((r) => r.json()),
         wait,
       ]);
+      if (id !== requestId.current) return; // le style a changé entre-temps
       if (res.error) setError(res.error); else { setError(null); show(res.reco); }
     } catch {
       setError("Connexion perdue, réessaie.");
@@ -81,19 +149,51 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist 
   }
 
   const isPlaying = reco && current?.id === reco.id && playing;
+  const presetLower = styles.map((s) => s.toLowerCase());
+  const customChips = custom.filter((c) => !presetLower.includes(c));
+  // Style venu de l'adresse ou de l'accueil (ex. un genre Spotify) qui n'est dans aucune liste : on l'affiche aussi.
+  const extra = style && !presetLower.includes(style.toLowerCase()) && !customChips.includes(style) ? [style] : [];
 
   return (
     <>
       <section className="hero discover-hero">
         <span className="eyebrow">Découvrir</span>
-        <h1>Ta <span className="gradient-text">prochaine découverte</span></h1>
-        <p>Écoute, puis dis-moi si tu aimes. Chaque réponse affine les propositions suivantes.</p>
+        <h1>{style ? <>Découvertes <span className="gradient-text">{style}</span></> : <>Ta <span className="gradient-text">prochaine découverte</span></>}</h1>
+        <p>{style ? "Ce style, choisi pour toi : des artistes proches de tes goûts et des pépites à découvrir." : "Écoute, puis dis-moi si tu aimes. Chaque réponse affine les propositions suivantes."}</p>
+      </section>
+
+      <section className="style-picker">
+        <div className="chips center">
+          <button className={`chip ${!style ? "on" : ""}`} onClick={() => chooseStyle(null)}>✨ Pour toi</button>
+          {styles.map((s) => (
+            <button key={s} className={`chip ${style?.toLowerCase() === s.toLowerCase() ? "on" : ""}`} onClick={() => chooseStyle(s)}>{s}</button>
+          ))}
+          {[...extra, ...customChips].map((c) => (
+            <span key={c} className={`chip custom ${style === c ? "on" : ""}`} onClick={() => chooseStyle(c)} role="button" tabIndex={0}
+              onKeyDown={(e) => { if (e.key === "Enter") chooseStyle(c); }}>
+              {c}
+              {customChips.includes(c) && <button className="chip-x" aria-label={`Retirer ${c}`} onClick={(e) => { e.stopPropagation(); removeCustom(c); }}>✕</button>}
+            </span>
+          ))}
+        </div>
+        <form className="style-search" onSubmit={submitTyped}>
+          <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Un autre style ? ex. shoegaze, city pop, french touch…" />
+          <button className="btn secondary" disabled={tagCheck.busy || !typed.trim()}>{tagCheck.busy ? "…" : "Explorer"}</button>
+        </form>
+        {tagCheck.msg && (
+          <p className="tag-msg">
+            {tagCheck.msg}
+            {tagCheck.similar.length > 0 && <> Essaie plutôt : {tagCheck.similar.map((s) => (
+              <button key={s} className="link-btn" onClick={() => { setTyped(""); chooseStyle(s); }}>{s}</button>
+            ))}</>}
+          </p>
+        )}
       </section>
 
       <section className="discover-stage">
-        {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">Je cherche des titres pour toi sur Last.fm…</p></div>}
+        {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">Je cherche des titres {style ? `« ${style} » ` : ""}pour toi sur Last.fm…</p></div>}
         {!loading && error && <div className="card"><p className="error">{error}</p></div>}
-        {!loading && !error && !reco && <div className="card"><p>Plus de propositions pour le moment. Change tes réponses aux questions de départ ou reviens plus tard.</p></div>}
+        {!loading && !error && !reco && <div className="card"><p>Plus de propositions pour le moment{style ? " dans ce style" : ""}. Essaie un autre style ou reviens plus tard.</p></div>}
         {!loading && reco && (
           <div className={`disc-card ${anim}`} key={reco.id}>
             <div className="disc-cover-wrap" onClick={listen}>

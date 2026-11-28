@@ -52,7 +52,24 @@ export async function artistTags(artist: string): Promise<string[]> {
   return asArray(d?.toptags?.tag).slice(0, 8).map((t) => t.name.toLowerCase());
 }
 
-export async function tagTopTracks(tag: string, limit = 50): Promise<LfTrack[]> {
-  const d = await call<{ tracks?: { track?: { name: string; artist: { name: string } }[] } }>("tag.gettoptracks", { tag, limit });
+export async function tagTopTracks(tag: string, limit = 50, page = 1): Promise<LfTrack[]> {
+  const d = await call<{ tracks?: { track?: { name: string; artist: { name: string } }[] } }>("tag.gettoptracks", { tag, limit, page });
   return asArray(d?.tracks?.track).map((t) => ({ name: t.name, artist: t.artist.name }));
+}
+
+export async function tagTopArtists(tag: string, limit = 50, page = 1): Promise<string[]> {
+  const d = await call<{ topartists?: { artist?: { name: string }[] } }>("tag.gettopartists", { tag, limit, page });
+  return asArray(d?.topartists?.artist).map((a) => a.name);
+}
+
+export async function tagSimilar(tag: string): Promise<string[]> {
+  const d = await call<{ similartags?: { tag?: { name: string }[] } }>("tag.getsimilar", { tag });
+  return asArray(d?.similartags?.tag).map((t) => t.name.toLowerCase());
+}
+
+// Le tag existe-t-il vraiment sur Last.fm ? (nombre d'auditeurs l'ayant utilisé)
+export async function tagInfo(tag: string): Promise<{ name: string; reach: number } | null> {
+  const d = await call<{ tag?: { name: string; reach?: number | string; total?: number | string } }>("tag.getinfo", { tag });
+  if (!d?.tag) return null;
+  return { name: d.tag.name, reach: Number(d.tag.reach ?? 0) || Number(d.tag.total ?? 0) };
 }

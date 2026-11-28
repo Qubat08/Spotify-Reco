@@ -78,7 +78,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
                 <div>
                   <span className="eyebrow">Styles écoutés</span>
                   <div className="tags">
-                    {profile.styles.length ? profile.styles.map((s) => <span className="tag on" key={s}>{s}</span>) : <span className="muted">—</span>}
+                    {profile.styles.length ? profile.styles.map((s) => <Link className="tag on link" key={s} href={`/decouvrir?style=${encodeURIComponent(s)}`} title={`Découvrir : ${s}`}>{s}</Link>) : <span className="muted">—</span>}
                   </div>
                 </div>
                 {profile.bannedStyles.length > 0 && (
@@ -106,7 +106,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
         {taste.genres.length > 0 && (
           <section className="section">
             <div className="section-head"><h2>Tes genres dominants</h2></div>
-            <div className="tags">{taste.genres.map((g) => <span className="tag" key={g.name}>{g.name}</span>)}</div>
+            <div className="tags">{taste.genres.map((g) => <Link className="tag link" key={g.name} href={`/decouvrir?style=${encodeURIComponent(g.name)}`} title={`Découvrir : ${g.name}`}>{g.name}</Link>)}</div>
           </section>
         )}
 
