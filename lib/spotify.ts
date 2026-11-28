@@ -4,6 +4,12 @@ export const SCOPES = [
   "user-library-read",
   "playlist-modify-private",
   "playlist-modify-public",
+  // Lecture des titres complets dans le site (Web Playback SDK, compte Premium)
+  "streaming",
+  "user-read-email",
+  "user-read-private",
+  "user-read-playback-state",
+  "user-modify-playback-state",
 ].join(" ");
 
 function env(name: string): string {

@@ -1,9 +1,24 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Profile } from "@/lib/profile";
 
 const ADVENTURE = ["", "Rester très proche de mes goûts", "Plutôt proche", "Un peu des deux", "Plutôt dépaysant", "Surprends-moi complètement"];
+
+function Step({ n, title, hint, children }: { n: number; title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="card step">
+      <span className="step-num">{n}</span>
+      <div className="step-body">
+        <h2>{title}</h2>
+        {hint && <p className="hint">{hint}</p>}
+        {!hint && <div style={{ height: 12 }} />}
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export default function OnboardingForm({ choices, initial }: { choices: string[]; initial: Profile | null }) {
   const router = useRouter();
@@ -32,35 +47,33 @@ export default function OnboardingForm({ choices, initial }: { choices: string[]
 
   return (
     <form onSubmit={submit}>
-      <div className="card">
-        <h2>Quels styles de musique écoutes-tu en général ?</h2>
+      <Step n={1} title="Quels styles écoutes-tu en général ?" hint="Choisis-en autant que tu veux.">
         <div className="chips">
           {choices.map((s) => (
             <button type="button" key={s} className={`chip ${styles.includes(s) ? "on" : ""}`}
               onClick={() => toggle(styles, setStyles, banned, setBanned, s)}>{s}</button>
           ))}
         </div>
-      </div>
-      <div className="card">
-        <h2>Un style de musique à bannir ?</h2>
+      </Step>
+      <Step n={2} title="Un style à bannir ?" hint="On n'en proposera jamais.">
         <div className="chips">
           {choices.map((s) => (
             <button type="button" key={s} className={`chip ${banned.includes(s) ? "ban" : ""}`}
               onClick={() => toggle(banned, setBanned, styles, setStyles, s)}>{s}</button>
           ))}
         </div>
-      </div>
-      <div className="card">
-        <h2>Quelques artistes que tu adores ?</h2>
+      </Step>
+      <Step n={3} title="Quelques artistes que tu adores ?" hint="Séparés par des virgules.">
         <input className="input" value={artists} onChange={(e) => setArtists(e.target.value)}
-          placeholder="ex. The Beatles, Daft Punk, Angèle (séparés par des virgules)" />
-      </div>
-      <div className="card">
-        <h2>Tu veux des découvertes plutôt…</h2>
-        <input type="range" min={1} max={5} value={adventure} onChange={(e) => setAdventure(Number(e.target.value))} style={{ width: "100%" }} />
-        <p>{ADVENTURE[adventure]}</p>
-      </div>
-      <div className="card">
+          placeholder="ex. The Beatles, Daft Punk, Angèle" />
+      </Step>
+      <Step n={4} title="Tu veux des découvertes plutôt…">
+        <input className="range" type="range" min={1} max={5} value={adventure} onChange={(e) => setAdventure(Number(e.target.value))} />
+        <div className="range-labels"><span>Proches de mes goûts</span><span>Totalement nouvelles</span></div>
+        <p className="range-value">{ADVENTURE[adventure]}</p>
+      </Step>
+      <div className="form-actions">
+        <Link className="btn secondary" href="/">Annuler</Link>
         <button className="btn" disabled={saving}>{saving ? "Enregistrement…" : "Enregistrer"}</button>
       </div>
     </form>
