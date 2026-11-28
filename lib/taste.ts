@@ -1,5 +1,7 @@
 // Lit tes goûts sur Spotify : top artistes, top titres et derniers titres likés.
-import { spotifyGet } from "./spotify";
+import { promises as fs } from "fs";
+import path from "path";
+import { spotifyGet, RateLimitError } from "./spotify";
 
 type Image = { url: string; width?: number | null };
 type Artist = { id: string; name: string; genres?: string[]; images?: Image[]; external_urls: { spotify: string } };
@@ -37,11 +39,33 @@ export const fmt = (t: Track): TasteTrack => ({
   image: pickImage(t.album?.images),
 });
 
-export async function readTaste(token: string): Promise<Taste> {
+// Dernière copie de tes goûts (data/taste-cache.json) : affichée si Spotify impose une pause.
+const TASTE_FILE = path.join(process.cwd(), "data", "taste-cache.json");
+export async function readTasteCopy(): Promise<{ taste: Taste; at: number } | null> {
+  try { return JSON.parse(await fs.readFile(TASTE_FILE, "utf-8")); } catch { return null; }
+}
+
+// Comme readTasteLive, mais si Spotify impose une pause on ressert la dernière copie (avec sa date).
+export async function readTaste(token: string): Promise<Taste & { copyFrom?: number }> {
+  try {
+    const t = await readTasteLive(token);
+    fs.mkdir(path.dirname(TASTE_FILE), { recursive: true })
+      .then(() => fs.writeFile(TASTE_FILE, JSON.stringify({ taste: t, at: Date.now() }), "utf-8"))
+      .catch(() => {});
+    return t;
+  } catch (e) {
+    if (!(e instanceof RateLimitError)) throw e;
+    const copy = await readTasteCopy();
+    if (!copy) throw e;
+    return { ...copy.taste, copyFrom: copy.at };
+  }
+}
+
+async function readTasteLive(token: string): Promise<Taste> {
   const [artists, tracks, saved] = await Promise.all([
-    spotifyGet<{ items: Artist[] }>("/me/top/artists?limit=20&time_range=medium_term", token),
-    spotifyGet<{ items: Track[] }>("/me/top/tracks?limit=20&time_range=medium_term", token),
-    spotifyGet<{ items: { track: Track }[] }>("/me/tracks?limit=20", token),
+    spotifyGet<{ items: Artist[] }>("/me/top/artists?limit=20&time_range=medium_term", token, 30 * 60 * 1000), // gardé 30 min
+    spotifyGet<{ items: Track[] }>("/me/top/tracks?limit=20&time_range=medium_term", token, 30 * 60 * 1000),
+    spotifyGet<{ items: { track: Track }[] }>("/me/tracks?limit=20", token, 5 * 60 * 1000), // derniers likes : 5 min
   ]);
 
   // Spotify ne renvoie plus toujours les genres : on les compte quand ils sont là.
@@ -55,4 +79,18 @@ export async function readTaste(token: string): Promise<Taste> {
     savedTracks: saved.items.map((i) => fmt(i.track)),
     genres,
   };
+}
+
+// Ton profil Spotify (nom, photo) : 1 h en mémoire, et copie de secours sur disque si Spotify impose une pause.
+export type Me = { display_name: string; images?: { url: string; width?: number | null }[] };
+const ME_FILE = path.join(process.cwd(), "data", "me-cache.json");
+export async function readMe(token: string): Promise<Me> {
+  try {
+    const me = await spotifyGet<Me>("/me", token, 60 * 60 * 1000);
+    fs.writeFile(ME_FILE, JSON.stringify(me), "utf-8").catch(() => {});
+    return me;
+  } catch (e) {
+    if (!(e instanceof RateLimitError)) throw e;
+    try { return JSON.parse(await fs.readFile(ME_FILE, "utf-8")); } catch { return { display_name: "toi" }; }
+  }
 }

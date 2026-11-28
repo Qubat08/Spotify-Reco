@@ -16,9 +16,10 @@ type Props = {
   initialLikes: Reco[];
   styles: string[];             // pastilles proposées (tes styles d'abord, styles bannis retirés)
   initialStyle: string | null;  // ?style=… dans l'adresse
+  pausedUntil: number;          // fin de la pause imposée par Spotify (0 si aucune)
 };
 
-export default function Discover({ initialLikes, styles, initialStyle }: Props) {
+export default function Discover({ initialLikes, styles, initialStyle, pausedUntil }: Props) {
   const { current, playing, play } = usePlayer();
   const [style, setStyle] = useState<string | null>(initialStyle);
   const [custom, setCustom] = useState<string[]>([]);
@@ -50,15 +51,37 @@ export default function Discover({ initialLikes, styles, initialStyle }: Props) 
     if (r && interacted.current) play(r, [r]);
   }, [play]);
 
+  // Spotify demande une pause (trop de requêtes) : compte à rebours puis nouvel essai automatique.
+  const [pause, setPause] = useState<number | null>(null);
+  const [longPause, setLongPause] = useState<number>(pausedUntil > Date.now() ? pausedUntil : 0); // heure de fin
+  const retryRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const loadRef = useRef<(s: string | null) => void>(() => {});
+  const waitAndRetry = useCallback((seconds: number) => {
+    if (retryRef.current) clearInterval(retryRef.current);
+    // Longue pause (plus d'une minute) : on l'annonce et on ne réessaie pas tout seul.
+    if (seconds > 60) { setLongPause(Date.now() + seconds * 1000); setPause(null); setLoading(false); setReco(null); return; }
+    let left = Math.max(2, Math.ceil(seconds));
+    setPause(left); setLoading(false); setReco(null);
+    retryRef.current = setInterval(() => {
+      left -= 1;
+      if (left <= 0) { clearInterval(retryRef.current!); retryRef.current = null; setPause(null); loadRef.current(styleRef.current); }
+      else setPause(left);
+    }, 1000);
+  }, []);
+
   const loadFirst = useCallback((s: string | null) => {
+    if (longPause > Date.now()) { setLoading(false); return; } // aucune demande pendant la pause
     const id = ++requestId.current;
+    if (retryRef.current) { clearInterval(retryRef.current); retryRef.current = null; setPause(null); }
     setLoading(true); setError(null); setReco(null);
     fetch(`/api/reco/next${s ? `?style=${encodeURIComponent(s)}` : ""}`).then((r) => r.json()).then((d) => {
       if (id !== requestId.current) return;
-      if (d.error) setError(d.error); else show(d.reco);
+      if (d.retryAfter) waitAndRetry(d.retryAfter);
+      else if (d.error) setError(d.error); else show(d.reco);
     }).catch(() => { if (id === requestId.current) setError("Impossible de charger les découvertes."); })
       .finally(() => { if (id === requestId.current) setLoading(false); });
-  }, [show]);
+  }, [show, waitAndRetry, longPause]);
+  loadRef.current = loadFirst;
 
   // Au premier affichage : style de l'adresse, sinon le dernier choisi.
   const started = useRef(false); // React peut lancer cet effet deux fois : un seul chargement (sinon un titre est « gaspillé »)
@@ -121,7 +144,8 @@ export default function Discover({ initialLikes, styles, initialStyle }: Props) 
         wait,
       ]);
       if (id !== requestId.current) return; // le style a changé entre-temps
-      if (res.error) setError(res.error); else { setError(null); show(res.reco); }
+      if (res.retryAfter) waitAndRetry(res.retryAfter); // ta réponse est enregistrée ; la suite arrive après la pause
+      else if (res.error) setError(res.error); else { setError(null); show(res.reco); }
     } catch {
       setError("Connexion perdue, réessaie.");
       setAnim("in");
@@ -246,8 +270,21 @@ export default function Discover({ initialLikes, styles, initialStyle }: Props) 
 
       <section className="discover-stage">
         {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">Je cherche des titres {style ? `« ${style} » ` : ""}pour toi sur Last.fm…</p></div>}
+        {longPause > 0 && (
+          <div className="card pause-card">
+            <h2>Spotify a mis le site en pause ☕</h2>
+            <p>Trop de demandes en peu de temps : Spotify bloque le site jusqu&apos;à {new Date(longPause).toLocaleString("fr-FR", { weekday: "long", hour: "2-digit", minute: "2-digit" })}.
+              Les découvertes reprendront ensuite. Tes coups de cœur restent disponibles ci-dessous.</p>
+            <button className="btn secondary" onClick={() => { if (Date.now() >= longPause) { setLongPause(0); setTimeout(() => loadRef.current(styleRef.current), 0); } }} disabled={Date.now() < longPause}>Réessayer</button>
+          </div>
+        )}
+        {pause !== null && (
+          <div className="disc-card skeleton"><div className="disc-cover" />
+            <p className="muted">Spotify demande une petite pause, je réessaie dans {pause} s…</p>
+          </div>
+        )}
         {!loading && error && <div className="card"><p className="error">{error}</p></div>}
-        {!loading && !error && !reco && <div className="card"><p>Plus de propositions pour le moment{style ? " dans ce style" : ""}. Essaie un autre style ou reviens plus tard.</p></div>}
+        {!loading && !error && !reco && pause === null && !longPause && <div className="card"><p>Plus de propositions pour le moment{style ? " dans ce style" : ""}. Essaie un autre style ou reviens plus tard.</p></div>}
         {!loading && reco && (
           <div className={`disc-card ${anim}`} key={reco.id}>
             <div className="disc-cover-wrap" onClick={listen}>

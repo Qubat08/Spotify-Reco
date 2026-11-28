@@ -161,7 +161,8 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ uris: [`spotify:track:${t.id}`] }),
       });
-      if (res.status === 401 || res.status === 403) goEmbed("auth", t);
+      if (res.status === 429) setNotice({ text: `Spotify demande une petite pause : réessaie dans ${res.headers.get("Retry-After") ?? "quelques"} s.` });
+      else if (res.status === 401 || res.status === 403) goEmbed("auth", t);
       else if (!res.ok && res.status !== 202) setNotice({ text: `Lecture impossible (${res.status}). Réessaie dans un instant.` });
     } catch {
       setNotice({ text: "Lecture impossible : connexion à Spotify perdue.", reconnect: true });

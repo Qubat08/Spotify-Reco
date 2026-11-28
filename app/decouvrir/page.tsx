@@ -1,13 +1,12 @@
 import { redirect } from "next/navigation";
 import { getAccessToken } from "@/lib/session";
-import { spotifyGet } from "@/lib/spotify";
-import { pickImage } from "@/lib/taste";
+import { spotifyCooldownUntil } from "@/lib/spotify";
+import { pickImage, readMe } from "@/lib/taste";
 import { readFeedback, liked } from "@/lib/feedback";
 import { readProfile, STYLE_CHOICES } from "@/lib/profile";
 import Nav from "../nav";
 import Discover from "./discover";
 
-type Me = { display_name: string; images?: { url: string; width?: number | null }[] };
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +14,7 @@ export default async function DecouvrirPage({ searchParams }: { searchParams: Pr
   const { style } = await searchParams;
   const token = await getAccessToken().catch(() => null);
   if (!token) redirect("/");
-  const [me, fb, profile] = await Promise.all([spotifyGet<Me>("/me", token), readFeedback(), readProfile()]);
+  const [me, fb, profile] = await Promise.all([readMe(token), readFeedback(), readProfile()]);
   // Pastilles de style : les tiens d'abord, puis les autres ; les styles bannis sont masqués.
   const mine = profile?.styles ?? [];
   const banned = new Set(profile?.bannedStyles ?? []);
@@ -26,7 +25,7 @@ export default async function DecouvrirPage({ searchParams }: { searchParams: Pr
     <>
       <Nav active="discover" user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
       <main>
-        <Discover initialLikes={likes} styles={styles} initialStyle={style?.trim().slice(0, 60) || null} />
+        <Discover initialLikes={likes} styles={styles} pausedUntil={spotifyCooldownUntil()} initialStyle={style?.trim().slice(0, 60) || null} />
       </main>
     </>
   );

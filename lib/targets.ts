@@ -1,5 +1,5 @@
 // Où ajouter tes coups de cœur : tes titres likés Spotify ou n'importe laquelle de tes playlists.
-import { spotifyGet } from "./spotify";
+import { spotifyGet, spotifyFetch } from "./spotify";
 import { readFeedback, updateFeedback, liked, trackKey } from "./feedback";
 import { readLibrary, playlistTracks, rememberInLibrary, forgetLibrary, type Library } from "./library";
 import { api, addItems, createPlaylist, spotifyError } from "./playlist";
@@ -17,11 +17,14 @@ const check = async (res: Response, what: string) => {
 type Pl = { id: string; name: string; collaborative: boolean; owner: { id: string }; images?: { url: string }[] | null;
   tracks?: { total: number }; items?: { total: number } };
 
+const g = globalThis as unknown as { __targets?: { at: number; list: Target[] } };
+
 export async function listTargets(token: string): Promise<Target[]> {
-  const me = await spotifyGet<{ id: string }>("/me", token);
+  if (g.__targets && Date.now() - g.__targets.at < 5 * 60 * 1000) return g.__targets.list; // 5 min
+  const me = await spotifyGet<{ id: string }>("/me", token, 60 * 60 * 1000);
   const out: Target[] = [{ id: "liked", name: "Titres likés", image: null, count: null, kind: "liked" }];
   for (let offset = 0; offset < 500; offset += 50) {
-    const res = await fetch(`https://api.spotify.com/v1/me/playlists?limit=50&offset=${offset}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    const res = await spotifyFetch("GET", `/me/playlists?limit=50&offset=${offset}`, token);
     await check(res, "Lecture de tes playlists");
     const page = (await res.json()) as { items: (Pl | null)[]; next: string | null };
     for (const p of page.items) {
@@ -31,8 +34,11 @@ export async function listTargets(token: string): Promise<Target[]> {
     }
     if (!page.next) break;
   }
+  g.__targets = { at: Date.now(), list: out };
   return out;
 }
+
+export function forgetTargets() { g.__targets = undefined; }
 
 async function saveToLibrary(token: string, ids: string[]) {
   for (let i = 0; i < ids.length; i += 40) {

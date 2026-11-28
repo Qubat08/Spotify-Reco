@@ -1,10 +1,11 @@
 // Moteur de découvertes : part de tes goûts (Spotify + questions + j'aime/j'aime pas),
 // demande à Last.fm des titres proches, filtre, puis retrouve chaque titre sur Spotify.
-import { spotifyGet } from "./spotify";
+import { spotifyGet, RateLimitError } from "./spotify";
+import { cachedSearch, storeSearch } from "./searchCache";
 import { readTaste, fmt, type Taste, type TasteTrack, type Track } from "./taste";
 import { readProfile } from "./profile";
 import { readFeedback, updateFeedback, liked, norm, trackKey } from "./feedback";
-import { readLibrary, type Library } from "./library";
+import { readLibrary, notInLibrary, type Library } from "./library";
 import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar } from "./lastfm";
 
 export type Reco = TasteTrack & { why: string };
@@ -33,6 +34,9 @@ const pick = <T,>(a: T[], n: number) => shuffle(a).slice(0, n);
 const rand = (min: number, max: number) => min + Math.floor(Math.random() * (max - min + 1));
 
 export async function resolveOnSpotify(c: Candidate, token: string): Promise<Reco | null> {
+  // Déjà cherché ? (résultat gardé sur disque, y compris « introuvable ») : aucun appel Spotify.
+  const known = cachedSearch(c.artist, c.name);
+  if (known !== undefined) return known ? { ...known, why: c.why } : null;
   const q = `track:${c.name} artist:${c.artist}`;
   try {
     const r = await spotifyGet<{ tracks: { items: Track[] } }>(`/search?type=track&limit=5&q=${encodeURIComponent(q)}`, token);
@@ -40,8 +44,11 @@ export async function resolveOnSpotify(c: Candidate, token: string): Promise<Rec
     const want = norm(c.artist);
     const same = (n: string) => n === want || (n.length > 3 && want.includes(n)) || (want.length > 3 && n.includes(want));
     const hit = r.tracks.items.find((t) => t.artists.some((a) => same(norm(a.name)))) ?? null;
-    return hit ? { ...fmt(hit), why: c.why } : null;
-  } catch {
+    const track = hit ? fmt(hit) : null;
+    storeSearch(c.artist, c.name, track);
+    return track ? { ...track, why: c.why } : null;
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e; // on remonte : inutile d'insister
     return null;
   }
 }
@@ -232,8 +239,8 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
 
   // ---- Correspondance Spotify ----
   const out: Reco[] = [];
-  for (let i = 0; i < allowed.length && out.length < count; i += 6) {
-    const batch = await mapLimit(allowed.slice(i, i + 6), 6, (c) => resolveOnSpotify(c, token));
+  for (let i = 0; i < allowed.length && out.length < count; i += 4) {
+    const batch = await mapLimit(allowed.slice(i, i + 4), 3, (c) => resolveOnSpotify(c, token));
     // 2e contrôle sur le titre trouvé dans Spotify (son id et son vrai nom) : déjà liké ou dans la playlist → écarté.
     for (const r of batch) {
       if (!r || out.length >= count || out.some((o) => o.id === r.id)) continue;
@@ -241,11 +248,16 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
       out.push(r);
     }
   }
+  // Titres likés dans Spotify depuis la dernière lecture de ta bibliothèque : un seul appel pour tout le lot.
+  if (!tasteOverride && out.length) {
+    const fresh = await notInLibrary(token, out.map((r) => r.id));
+    return out.filter((r) => fresh.has(r.id));
+  }
   return out;
 }
 
 /* ---------- Files d'attente côté serveur (une par mode / style) : la prochaine découverte est toujours prête ---------- */
-type Q = { items: Reco[]; filling: Promise<void> | null };
+type Q = { items: Reco[]; filling: Promise<void> | null; error?: unknown };
 const g = globalThis as unknown as { __recoQueues?: Map<string, Q> };
 const queues: Map<string, Q> = g.__recoQueues ?? (g.__recoQueues = new Map());
 const qKey = (style?: string) => (style ?? "").trim().toLowerCase();
@@ -260,9 +272,9 @@ function fill(token: string, style?: string): Promise<void> {
   const queue = getQueue(style);
   if (!queue.filling) {
     const inQueue = new Set(queue.items.map((r) => trackKey(r.artist, r.name)));
-    queue.filling = generate(token, 8, inQueue, undefined, style || undefined)
+    queue.filling = generate(token, 6, inQueue, undefined, style || undefined)
       .then((recos) => { queue.items.push(...recos); })
-      .catch((e) => { console.error("Découvertes :", e); })
+      .catch((e) => { queue.error = e; console.error("Découvertes :", e instanceof Error ? e.message : e); })
       .finally(() => { queue.filling = null; });
   }
   return queue.filling;
@@ -279,7 +291,12 @@ export async function nextReco(token: string, style?: string): Promise<Reco | nu
   let r: Reco | null = null;
   // Jusqu'à 4 tournées de génération (graines tirées au hasard à chaque fois) avant d'abandonner.
   for (let attempt = 0; attempt < 4 && !r; attempt++) {
-    if (!queue.items.length) await fill(token, style);
+    if (!queue.items.length) {
+      queue.error = undefined;
+      await fill(token, style);
+      // Spotify demande une pause : on prévient au lieu de réessayer en boucle.
+      if (!queue.items.length && queue.error instanceof RateLimitError) throw queue.error;
+    }
     const fb = await readFeedback();
     const lib = await readLibrary(token, fb.playlistId);
     const answered = new Set(fb.answers.map((a) => a.id));
@@ -290,7 +307,7 @@ export async function nextReco(token: string, style?: string): Promise<Reco | nu
     }
   }
   if (r) await updateFeedback((f) => { f.proposed = [trackKey(r.artist, r.name), ...f.proposed].slice(0, 2000); });
-  if (queue.items.length < 4) void fill(token, style); // on prépare la suite en arrière-plan
+  if (queue.items.length < 3) void fill(token, style); // on prépare la suite en arrière-plan
   return r;
 }
 
