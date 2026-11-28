@@ -25,7 +25,7 @@ export default async function DecouvrirPage({ searchParams }: { searchParams: Pr
     <>
       <Nav active="discover" user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
       <main>
-        <Discover initialLikes={likes} styles={styles} pausedUntil={spotifyCooldownUntil()} initialStyle={style?.trim().slice(0, 60) || null} />
+        <Discover initialLikes={likes} styles={styles} pausedUntil={spotifyCooldownUntil("GET /search")} initialStyle={style?.trim().slice(0, 60) || null} />
       </main>
     </>
   );

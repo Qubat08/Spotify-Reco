@@ -69,13 +69,17 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
     <>
       <Nav active="home" user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
       <main>
-        {(taste.copyFrom || spotifyCooldownUntil() > 0) && (
+        {taste.copyFrom ? (
           <div className="pause-banner">
-            ⏸ Spotify a mis le site en pause {spotifyCooldownUntil() ? pauseEnd((spotifyCooldownUntil() - Date.now()) / 1000) : ""} (trop de requêtes).
-            {taste.copyFrom ? ` Les données affichées datent du ${new Date(taste.copyFrom).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}.` : ""}
-            {" "}La lecture et les découvertes reprendront ensuite toutes seules.
+            ⏸ Spotify a mis le site en pause (trop de requêtes). Les données affichées datent du{" "}
+            {new Date(taste.copyFrom).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} ; elles se mettront à jour toutes seules ensuite.
           </div>
-        )}
+        ) : spotifyCooldownUntil("GET /search") > 0 ? (
+          <div className="pause-banner">
+            ⏸ Spotify a mis en pause la recherche de titres jusqu&apos;{pauseEnd((spotifyCooldownUntil("GET /search") - Date.now()) / 1000).replace(/^à /, "à ").replace(/^demain à /, "à demain ")} (trop de requêtes) :
+            les nouvelles découvertes sont limitées d&apos;ici là. Le reste du site fonctionne.
+          </div>
+        ) : null}
         <section className="hero">
           <span className="eyebrow">Ton espace</span>
           <h1>Salut <span className="gradient-text">{firstName}</span> 👋</h1>
