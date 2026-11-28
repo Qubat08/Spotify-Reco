@@ -4,6 +4,7 @@ import { spotifyGet } from "./spotify";
 import { readTaste, fmt, type Taste, type TasteTrack, type Track } from "./taste";
 import { readProfile } from "./profile";
 import { readFeedback, updateFeedback, liked, norm, trackKey } from "./feedback";
+import { readLibrary, type Library } from "./library";
 import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks } from "./lastfm";
 
 export type Reco = TasteTrack & { why: string };
@@ -47,6 +48,8 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R
 
 export async function generate(token: string, count = 8, exclude: Set<string> = new Set(), tasteOverride?: Taste): Promise<Reco[]> {
   const [taste, profile, fb] = await Promise.all([tasteOverride ?? readTaste(token), readProfile(), readFeedback()]);
+  // Tous tes titres likés + la playlist Coups de cœur (pas seulement les 20 derniers likes).
+  const lib = tasteOverride ? { ids: new Set<string>(), keys: new Set<string>() } : await readLibrary(token, fb.playlistId);
   const adventure = profile?.adventure ?? 3;
   const closeness = (5 - adventure) / 4; // 1 = rester proche, 0 = très dépaysant
   const likes = liked(fb);
@@ -54,6 +57,8 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
   // Ce qu'on ne propose jamais : titres déjà connus, déjà proposés ou déjà notés.
   const known = new Set<string>([...fb.proposed, ...exclude]);
   for (const t of [...taste.topTracks, ...taste.savedTracks, ...fb.answers]) known.add(trackKey(t.artist, t.name));
+  for (const k of lib.keys) known.add(k);
+  const knownIds = new Set<string>([...lib.ids, ...fb.answers.map((a) => a.id), ...taste.topTracks.map((t) => t.id), ...taste.savedTracks.map((t) => t.id)]);
 
   const knownArtists = new Set<string>([
     ...taste.topArtists.map((a) => norm(a.name)),
@@ -153,7 +158,12 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
   const out: Reco[] = [];
   for (let i = 0; i < allowed.length && out.length < count; i += 6) {
     const batch = await mapLimit(allowed.slice(i, i + 6), 6, (c) => resolveOnSpotify(c, token));
-    for (const r of batch) if (r && out.length < count && !out.some((o) => o.id === r.id)) out.push(r);
+    // 2e contrôle sur le titre trouvé dans Spotify (son id et son vrai nom) : déjà liké ou dans la playlist → écarté.
+    for (const r of batch) {
+      if (!r || out.length >= count || out.some((o) => o.id === r.id)) continue;
+      if (knownIds.has(r.id) || known.has(trackKey(r.artist, r.name))) continue;
+      out.push(r);
+    }
   }
   return out;
 }
@@ -161,6 +171,9 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
 /* ---------- File d'attente côté serveur : la prochaine découverte est toujours prête ---------- */
 type Q = { items: Reco[]; filling: Promise<void> | null };
 const g = globalThis as unknown as { __recoQueue?: Q };
+// v2 : file vidée une fois pour écarter les titres préparés avant le filtrage de la bibliothèque.
+const g2 = g as unknown as { __recoQueueV?: number };
+if (g2.__recoQueueV !== 2) { g.__recoQueue = undefined; g2.__recoQueueV = 2; }
 const queue: Q = g.__recoQueue ?? (g.__recoQueue = { items: [], filling: null });
 
 function fill(token: string): Promise<void> {
@@ -174,10 +187,26 @@ function fill(token: string): Promise<void> {
   return queue.filling;
 }
 
+// Un titre de la file est-il toujours nouveau ? (tu as pu le liker dans Spotify entre-temps)
+function stillNew(r: Reco, lib: Library, answered: Set<string>, proposed: Set<string>) {
+  const k = trackKey(r.artist, r.name);
+  return !lib.ids.has(r.id) && !lib.keys.has(k) && !answered.has(r.id) && !proposed.has(k);
+}
+
 export async function nextReco(token: string): Promise<Reco | null> {
-  if (!queue.items.length) await fill(token);
-  if (!queue.items.length) await fill(token); // 2e essai (ex. trop de titres filtrés)
-  const r = queue.items.shift() ?? null;
+  let r: Reco | null = null;
+  // Jusqu'à 4 tournées de génération (graines tirées au hasard à chaque fois) avant d'abandonner.
+  for (let attempt = 0; attempt < 4 && !r; attempt++) {
+    if (!queue.items.length) await fill(token);
+    const fb = await readFeedback();
+    const lib = await readLibrary(token, fb.playlistId);
+    const answered = new Set(fb.answers.map((a) => a.id));
+    const proposed = new Set(fb.proposed);
+    while (queue.items.length && !r) {
+      const c = queue.items.shift()!;
+      if (stillNew(c, lib, answered, proposed)) r = c;
+    }
+  }
   if (r) await updateFeedback((f) => { f.proposed = [trackKey(r.artist, r.name), ...f.proposed].slice(0, 2000); });
   if (queue.items.length < 4) void fill(token); // on prépare la suite en arrière-plan
   return r;

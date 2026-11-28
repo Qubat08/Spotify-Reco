@@ -50,6 +50,8 @@ export const liked = (f: Feedback) => f.answers.filter((a) => a.liked);
 // Clé pour reconnaître un même titre entre Spotify et Last.fm (sans accents, « remaster », etc.).
 export const norm = (s: string) =>
   s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
-    .replace(/\s*[\(\[].*?[\)\]]/g, "").replace(/\s+-\s+.*$/, "")
+    .replace(/\s*[\(\[].*?[\)\]]/g, "")          // (feat. …), (Live), [Remastered]…
+    .replace(/\s+-\s+.*$/, "")                    // « - Remastered 2010 », « - Radio Edit »…
+    .replace(/\s+(feat|ft|featuring)\.?\s.*$/, "")  // feat. sans parenthèses
     .replace(/[^a-z0-9]+/g, " ").trim();
 export const trackKey = (artist: string, name: string) => `${norm(artist.split(",")[0])}|${norm(name)}`;

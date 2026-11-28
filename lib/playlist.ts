@@ -1,6 +1,7 @@
 // Playlist privée « Spotify Reco – Coups de cœur » : créée une seule fois, puis complétée.
 import { spotifyGet } from "./spotify";
 import { readFeedback, updateFeedback, liked } from "./feedback";
+import { rememberInLibrary } from "./library";
 
 const NAME = "Spotify Reco – Coups de cœur";
 
@@ -53,6 +54,7 @@ export async function syncPlaylist(token: string): Promise<{ added: number; url:
       throw e;
     }
     await updateFeedback((f) => { f.inPlaylist = [...f.inPlaylist, ...toAdd.map((t) => t.id)]; });
+    for (const t of toAdd) rememberInLibrary(t.id, t.artist, t.name);
   }
   return { added: toAdd.length, url: `https://open.spotify.com/playlist/${id}` };
 }
