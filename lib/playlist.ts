@@ -1,7 +1,7 @@
 // Playlist privée « Spotify Reco – Coups de cœur » : créée une seule fois, puis complétée.
 import { spotifyGet } from "./spotify";
 import { readFeedback, updateFeedback, liked } from "./feedback";
-import { rememberInLibrary } from "./library";
+import { rememberInLibrary, forgetLibrary } from "./library";
 
 const NAME = "Spotify Reco – Coups de cœur";
 
@@ -32,6 +32,19 @@ async function addItems(token: string, playlistId: string, uris: string[]) {
     if (res.status === 404 || res.status === 405) res = await api("POST", `/playlists/${playlistId}/tracks`, token, { uris: chunk });
     if (!res.ok) throw new Error(`Ajout à la playlist impossible (${res.status}) : ${await res.text()}`);
   }
+}
+
+// Retire un titre de la playlist (s'il y avait été ajouté).
+export async function removeFromPlaylist(token: string, trackId: string): Promise<boolean> {
+  const fb = await readFeedback();
+  if (!fb.playlistId || !fb.inPlaylist.includes(trackId)) return false;
+  const uri = `spotify:track:${trackId}`;
+  let res = await api("DELETE", `/playlists/${fb.playlistId}/items`, token, { items: [{ uri }] });
+  if (res.status === 404 || res.status === 405 || res.status === 400) res = await api("DELETE", `/playlists/${fb.playlistId}/tracks`, token, { tracks: [{ uri }] });
+  if (!res.ok) throw new Error(`Retrait de la playlist impossible (${res.status}) : ${await res.text()}`);
+  await updateFeedback((f) => { f.inPlaylist = f.inPlaylist.filter((id) => id !== trackId); });
+  forgetLibrary();
+  return true;
 }
 
 export async function syncPlaylist(token: string): Promise<{ added: number; url: string }> {

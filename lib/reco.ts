@@ -135,7 +135,7 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
     ...(profile?.artists ?? []).map(norm),
   ]);
   const dislikes = new Map<string, number>();
-  for (const a of fb.answers) if (!a.liked) { const k = norm(firstArtist(a.artist)); dislikes.set(k, (dislikes.get(k) ?? 0) + 1); }
+  for (const a of fb.answers) if (!a.liked && !a.removed) { const k = norm(firstArtist(a.artist)); dislikes.set(k, (dislikes.get(k) ?? 0) + 1); }
   const bannedArtists = new Set([...dislikes].filter(([, n]) => n >= 2).map(([k]) => k));
   // Un style banni reste possible si tu le choisis toi-même dans le mode « par style ».
   const chosenTags = style ? styleTags(style) : [];

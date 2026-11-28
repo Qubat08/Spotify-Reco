@@ -54,6 +54,9 @@ export async function readLibrary(token: string, playlistId?: string): Promise<L
   return lib;
 }
 
+// Après un retrait de la playlist : on relira la bibliothèque à la prochaine demande.
+export function forgetLibrary() { g.__library = undefined; }
+
 // Après un like ou un ajout à la playlist, on complète le cache sans tout relire.
 export function rememberInLibrary(id: string, artist: string, name: string) {
   const c = g.__library;

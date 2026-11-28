@@ -37,6 +37,8 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist,
   const styleRef = useRef(style);
   styleRef.current = style;
   const requestId = useRef(0); // ignore les réponses d'un style qu'on vient de quitter
+  const [undo, setUndo] = useState<{ t: Reco; index: number; fromPlaylist: boolean } | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const show = useCallback((r: Reco | null) => {
     setReco(r);
@@ -55,7 +57,10 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist,
   }, [show]);
 
   // Au premier affichage : style de l'adresse, sinon le dernier choisi.
+  const started = useRef(false); // React peut lancer cet effet deux fois : un seul chargement (sinon un titre est « gaspillé »)
   useEffect(() => {
+    if (started.current) return;
+    started.current = true;
     try { setCustom(JSON.parse(load(CUSTOM_KEY) ?? "[]")); } catch { /* ignoré */ }
     const s = initialStyle ?? load(STYLE_KEY);
     setStyle(s || null);
@@ -123,18 +128,58 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist,
 
   const listen = () => { if (reco) { interacted.current = true; play(reco, [reco]); } };
 
-  // Raccourcis clavier : ← j'aime pas, → j'aime, ↓ passer, espace lecture/pause
+  // Raccourcis clavier : ← j'aime pas, → j'aime, ↓ passer, espace lecture/pause.
+  // Écoutés en phase de capture pour passer avant les curseurs et boutons du lecteur (qui gardaient
+  // les flèches pour avancer dans le titre ou régler le volume). Seuls les vrais champs de texte y échappent.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest("input, textarea")) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const el = e.target as HTMLElement | null;
+      const typing = el?.closest("textarea, select, [contenteditable=true]")
+        || (el instanceof HTMLInputElement && !["range", "button", "checkbox", "radio", "submit"].includes(el.type));
+      if (typing) return;
+      if (["ArrowRight", "ArrowLeft", "ArrowDown", " "].includes(e.key)) {
+        e.stopPropagation();
+        if (el && el !== document.body && el.matches("input[type=range], button")) el.blur();
+      }
       if (e.key === "ArrowRight") { e.preventDefault(); answer(true); }
       else if (e.key === "ArrowLeft") { e.preventDefault(); answer(false); }
       else if (e.key === "ArrowDown") { e.preventDefault(); answer(null); }
       else if (e.key === " ") { e.preventDefault(); listen(); }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   });
+
+  // Retirer un coup de cœur (avec « Annuler » pendant quelques secondes).
+  async function removeLike(t: Reco) {
+    const index = likes.findIndex((x) => x.id === t.id);
+    setLikes((l) => l.filter((x) => x.id !== t.id));
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    setUndo({ t, index, fromPlaylist: false });
+    undoTimer.current = setTimeout(() => setUndo(null), 6000);
+    try {
+      const r = await fetch(`/api/reco/likes?id=${encodeURIComponent(t.id)}`, { method: "DELETE" }).then((r) => r.json());
+      if (r.error) throw new Error(r.error);
+      if (!r.fromPlaylist) setPending((n) => Math.max(0, n - 1)); // il n'était pas encore dans la playlist
+      setUndo((u) => (u && u.t.id === t.id ? { ...u, fromPlaylist: r.fromPlaylist } : u));
+      if (r.warning) setPlaylist((p) => ({ ...p, msg: "Retiré de tes coups de cœur, mais pas de la playlist Spotify (réessaie plus tard)." }));
+    } catch {
+      setLikes((l) => (l.some((x) => x.id === t.id) ? l : [...l.slice(0, index), t, ...l.slice(index)]));
+      setUndo(null);
+      setPlaylist((p) => ({ ...p, msg: "Impossible de retirer ce titre, réessaie." }));
+    }
+  }
+
+  async function undoRemove() {
+    if (!undo) return;
+    const { t, index } = undo;
+    setUndo(null);
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    setLikes((l) => (l.some((x) => x.id === t.id) ? l : [...l.slice(0, index), t, ...l.slice(index)]));
+    setPending((n) => n + 1); // à rajouter dans la playlist au prochain clic
+    await fetch("/api/reco/likes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: t.id }) }).catch(() => {});
+  }
 
   async function savePlaylist() {
     setPlaylist((p) => ({ ...p, busy: true, msg: null }));
@@ -230,10 +275,17 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist,
           </div>
           {playlist.msg && <p className="muted" style={{ marginBottom: 12 }}>{playlist.msg}</p>}
           {likes.length ? (
-            <div className="tracks">{likes.map((t) => <PlayableTrack key={t.id} t={t} list={likes} />)}</div>
+            <div className="tracks">{likes.map((t) => <PlayableTrack key={t.id} t={t} list={likes} onRemove={() => removeLike(t)} />)}</div>
           ) : <p className="empty">Tes titres aimés apparaîtront ici.</p>}
         </div>
       </section>
+
+      {undo && (
+        <div className="toast" role="status">
+          <span>« {undo.t.name} » retiré de tes coups de cœur{undo.fromPlaylist ? " et de la playlist" : ""}.</span>
+          <button className="btn ghost" onClick={undoRemove}>Annuler</button>
+        </div>
+      )}
     </>
   );
 }

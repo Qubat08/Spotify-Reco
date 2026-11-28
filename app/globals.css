@@ -374,3 +374,17 @@ kbd { font-family: inherit; font-size: 0.72rem; padding: 1px 6px; border-radius:
 .tag.link { transition: background 0.15s ease, border-color 0.15s ease; }
 .tag.link:hover { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.25); }
 .tag.on.link:hover { background: rgba(30, 215, 96, 0.24); }
+
+/* ---------- Retirer un coup de cœur ---------- */
+.track-actions { display: flex; align-items: center; gap: 2px; }
+.track.no-rank:has(.track-remove) { grid-template-columns: 48px 1fr auto; }
+.track-remove { border: none; background: transparent; cursor: pointer; font: inherit; font-size: 0.8rem; }
+.track-remove:hover { color: var(--danger); background: rgba(255, 92, 122, 0.12); }
+.toast {
+  position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 30;
+  display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 18px; border-radius: 999px;
+  background: #1c1c24; border: 1px solid var(--border); box-shadow: 0 20px 40px -12px rgba(0, 0, 0, 0.8);
+  font-size: 0.88rem; animation: toast-in 0.25s ease; max-width: calc(100% - 32px);
+}
+.toast .btn.ghost { color: var(--accent); }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }

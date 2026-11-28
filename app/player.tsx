@@ -120,6 +120,10 @@ const NOTICES: Record<string, { text: string; reconnect?: boolean }> = {
   timeout: { text: "Le lecteur Spotify n'a pas pu démarrer : lecture d'extraits de 30 s." },
 };
 
+// Après un clic souris sur un bouton ou un curseur du lecteur, on lui retire le focus :
+// sinon les flèches du clavier restent « coincées » dessus (avance dans le titre au lieu de j'aime / j'aime pas).
+const releaseFocus = (e: React.PointerEvent) => { const el = e.target as HTMLElement; if (el.matches("button, input[type=range]")) setTimeout(() => el.blur(), 0); };
+
 export function PlayerProvider({ children, enabled = true }: { children: React.ReactNode; enabled?: boolean }) {
   const [mode, setMode] = useState<Mode>("loading");
   const [notice, setNotice] = useState<{ text: string; reconnect?: boolean } | null>(null);
@@ -255,7 +259,7 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
     <PlayerContext.Provider value={{ current, playing, play }}>
       {children}
       {enabled && (
-        <div className={`player-bar ${current || notice ? "open" : ""}`}>
+        <div className={`player-bar ${current || notice ? "open" : ""}`} onPointerUp={releaseFocus}>
           {notice && (
             <div className="player-notice">
               <span>{notice.text}</span>
@@ -309,7 +313,7 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
   );
 }
 
-export function PlayableTrack({ t, list, rank }: { t: TasteTrack; list: TasteTrack[]; rank?: number }) {
+export function PlayableTrack({ t, list, rank, onRemove }: { t: TasteTrack; list: TasteTrack[]; rank?: number; onRemove?: () => void }) {
   const { current, playing, play } = usePlayer();
   const isCurrent = current?.id === t.id;
   return (
@@ -329,8 +333,14 @@ export function PlayableTrack({ t, list, rank }: { t: TasteTrack; list: TasteTra
         <div className="track-name">{t.name}</div>
         <div className="track-artist">{t.artist}</div>
       </span>
-      <a className="track-open" href={t.url} target="_blank" rel="noreferrer" title="Ouvrir dans Spotify"
-        onClick={(e) => e.stopPropagation()}>↗</a>
+      <span className="track-actions">
+        <a className="track-open" href={t.url} target="_blank" rel="noreferrer" title="Ouvrir dans Spotify"
+          onClick={(e) => e.stopPropagation()}>↗</a>
+        {onRemove && (
+          <button className="track-open track-remove" title="Retirer des coups de cœur" aria-label={`Retirer ${t.name} des coups de cœur`}
+            onClick={(e) => { e.stopPropagation(); onRemove(); }}>✕</button>
+        )}
+      </span>
     </div>
   );
 }
