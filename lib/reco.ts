@@ -33,6 +33,8 @@ export function styleTags(style: string): string[] {
 const pick = <T,>(a: T[], n: number) => shuffle(a).slice(0, n);
 const rand = (min: number, max: number) => min + Math.floor(Math.random() * (max - min + 1));
 
+let searchPaused: RateLimitError | null = null;
+
 export async function resolveOnSpotify(c: Candidate, token: string): Promise<Reco | null> {
   // Déjà cherché ? (résultat gardé sur disque, y compris « introuvable ») : aucun appel Spotify.
   const known = cachedSearch(c.artist, c.name);
@@ -48,7 +50,7 @@ export async function resolveOnSpotify(c: Candidate, token: string): Promise<Rec
     storeSearch(c.artist, c.name, track);
     return track ? { ...track, why: c.why } : null;
   } catch (e) {
-    if (e instanceof RateLimitError) throw e; // on remonte : inutile d'insister
+    if (e instanceof RateLimitError) searchPaused = e; // recherche en pause : on continue avec les titres déjà connus
     return null;
   }
 }
@@ -248,6 +250,9 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
       out.push(r);
     }
   }
+  // Recherche Spotify en pause et rien trouvé dans les recherches déjà faites : on prévient.
+  if (!out.length && searchPaused) { const e = searchPaused; searchPaused = null; throw e; }
+  searchPaused = null;
   // Titres likés dans Spotify depuis la dernière lecture de ta bibliothèque : un seul appel pour tout le lot.
   if (!tasteOverride && out.length) {
     const fresh = await notInLibrary(token, out.map((r) => r.id));

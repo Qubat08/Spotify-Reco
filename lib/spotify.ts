@@ -68,10 +68,13 @@ export class RateLimitError extends Error {
 }
 
 type Stats = { since: number; calls: Record<string, number>; limited: number };
-type Client = { inFlight: number; waiters: (() => void)[]; cooldownUntil: number; cache: Map<string, { at: number; ttl: number; data: unknown }>; stats: Stats };
+// cooldownUntil : courte pause commune à tous les appels ; routes : longues pauses, propres à chaque type d'appel
+// (Spotify peut bloquer longtemps la recherche tout en laissant passer le reste).
+type Client = { inFlight: number; waiters: (() => void)[]; cooldownUntil: number; routes: Record<string, number>; cache: Map<string, { at: number; ttl: number; data: unknown }>; stats: Stats };
 const G = globalThis as unknown as { __sp?: Client };
-const fresh = (): Client => ({ inFlight: 0, waiters: [], cooldownUntil: 0, cache: new Map(), stats: { since: Date.now(), calls: {}, limited: 0 } });
+const fresh = (): Client => ({ inFlight: 0, waiters: [], cooldownUntil: 0, routes: {}, cache: new Map(), stats: { since: Date.now(), calls: {}, limited: 0 } });
 const sp: Client = G.__sp ?? (G.__sp = fresh());
+sp.routes ??= {}; // ancien objet gardé en mémoire par le rechargement à chaud
 
 // La pause imposée par Spotify est gardée dans data/spotify-cooldown.json :
 // un redémarrage du site ne doit pas relancer les appels pendant la pause.
@@ -80,14 +83,26 @@ let cooldownLoaded = false;
 function loadCooldown() {
   if (cooldownLoaded) return;
   cooldownLoaded = true;
-  try { sp.cooldownUntil = Math.max(sp.cooldownUntil, Number(JSON.parse(readFileSync(COOLDOWN_FILE, "utf-8")).until) || 0); } catch { /* aucune pause enregistrée */ }
+  try {
+    const f = JSON.parse(readFileSync(COOLDOWN_FILE, "utf-8"));
+    if (f.routes) Object.assign(sp.routes, f.routes);
+    else if (f.until) sp.routes["GET /search"] = Number(f.until); // ancien format : c'était la recherche
+  } catch { /* aucune pause enregistrée */ }
 }
 function saveCooldown() {
-  try { mkdirSync(path.dirname(COOLDOWN_FILE), { recursive: true }); writeFileSync(COOLDOWN_FILE, JSON.stringify({ until: sp.cooldownUntil, untilText: new Date(sp.cooldownUntil).toString() })); }
-  catch (e) { console.error("Pause Spotify non enregistrée :", e); }
+  try {
+    for (const [k, v] of Object.entries(sp.routes)) if (v < Date.now()) delete sp.routes[k];
+    mkdirSync(path.dirname(COOLDOWN_FILE), { recursive: true });
+    writeFileSync(COOLDOWN_FILE, JSON.stringify({ routes: sp.routes,
+      lisible: Object.fromEntries(Object.entries(sp.routes).map(([k, v]) => [k, new Date(v).toString()])) }, null, 2));
+  } catch (e) { console.error("Pause Spotify non enregistrée :", e); }
 }
-// Fin de la pause Spotify en cours (0 si aucune).
-export function spotifyCooldownUntil(): number { loadCooldown(); return sp.cooldownUntil > Date.now() ? sp.cooldownUntil : 0; }
+// Fin de la pause Spotify en cours (0 si aucune) : pour un type d'appel (ex. "GET /search"), ou la plus longue.
+export function spotifyCooldownUntil(route?: string): number {
+  loadCooldown();
+  const until = route ? (sp.routes[route] ?? 0) : Math.max(0, ...Object.values(sp.routes));
+  return until > Date.now() ? until : 0;
+}
 
 const MAX_IN_FLIGHT = 3;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -103,14 +118,18 @@ const routeName = (method: string, path: string) =>
 
 export function spotifyStats() {
   return { ...sp.stats, total: Object.values(sp.stats.calls).reduce((a, b) => a + b, 0), cached: sp.cache.size,
-    cooldown: Math.max(0, Math.ceil((sp.cooldownUntil - Date.now()) / 1000)) };
+    pauses: Object.fromEntries(Object.entries(sp.routes).filter(([, v]) => v > Date.now()).map(([k, v]) => [k, `${Math.ceil((v - Date.now()) / 1000)} s`])) };
 }
 export function resetSpotifyStats() { sp.stats = { since: Date.now(), calls: {}, limited: 0 }; }
 export function clearSpotifyCache() { sp.cache.clear(); }
 
 export async function spotifyFetch(method: string, route: string, token: string, body?: unknown): Promise<Response> {
   loadCooldown();
+  const name = routeName(method, route);
   for (let attempt = 0; ; attempt++) {
+    // Longue pause sur ce type d'appel : on ne contacte pas Spotify du tout.
+    const blocked = (sp.routes[name] ?? 0) - Date.now();
+    if (blocked > 0) throw new RateLimitError(Math.ceil(blocked / 1000));
     const wait = sp.cooldownUntil - Date.now();
     if (wait > 0) {
       if (wait > 15000) throw new RateLimitError(Math.ceil(wait / 1000)); // trop long : on n'attend pas, on prévient
@@ -119,7 +138,6 @@ export async function spotifyFetch(method: string, route: string, token: string,
     await acquire();
     let res: Response;
     try {
-      const name = routeName(method, route);
       sp.stats.calls[name] = (sp.stats.calls[name] ?? 0) + 1;
       res = await fetch(`https://api.spotify.com/v1${route}`, {
         method,
@@ -133,9 +151,9 @@ export async function spotifyFetch(method: string, route: string, token: string,
     if (res.status !== 429) return res;
     const retryAfter = Math.max(1, Number(res.headers.get("Retry-After")) || 2);
     sp.stats.limited++;
-    sp.cooldownUntil = Math.max(sp.cooldownUntil, Date.now() + retryAfter * 1000);
-    if (retryAfter > 15) saveCooldown();
-    console.warn(`[spotify] 429 sur ${routeName(method, route)} : pause de ${retryAfter} s`);
+    if (retryAfter > 15) { sp.routes[name] = Date.now() + retryAfter * 1000; saveCooldown(); }
+    else sp.cooldownUntil = Math.max(sp.cooldownUntil, Date.now() + retryAfter * 1000);
+    console.warn(`[spotify] 429 sur ${name} : pause de ${retryAfter} s`);
     if (attempt >= 2 || retryAfter > 15) throw new RateLimitError(retryAfter);
   }
 }
