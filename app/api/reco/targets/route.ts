@@ -1,0 +1,16 @@
+// Liste des destinations possibles pour tes coups de cœur : titres likés + tes playlists.
+import { NextResponse } from "next/server";
+import { getAccessToken } from "@/lib/session";
+import { listTargets, ScopeError } from "@/lib/targets";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const token = await getAccessToken().catch(() => null);
+  if (!token) return NextResponse.json({ error: "non connecté", reconnect: true }, { status: 401 });
+  try {
+    return NextResponse.json({ targets: await listTargets(token) });
+  } catch (e) {
+    return NextResponse.json({ error: String(e), reconnect: e instanceof ScopeError }, { status: 500 });
+  }
+}

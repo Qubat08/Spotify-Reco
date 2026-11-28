@@ -26,9 +26,7 @@ export default async function DecouvrirPage({ searchParams }: { searchParams: Pr
     <>
       <Nav active="discover" user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
       <main>
-        <Discover initialLikes={likes} playlistUrl={fb.playlistId ? `https://open.spotify.com/playlist/${fb.playlistId}` : null}
-          pendingInPlaylist={liked(fb).filter((a) => !fb.inPlaylist.includes(a.id)).length}
-          styles={styles} initialStyle={style?.trim().slice(0, 60) || null} />
+        <Discover initialLikes={likes} styles={styles} initialStyle={style?.trim().slice(0, 60) || null} />
       </main>
     </>
   );

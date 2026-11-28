@@ -26,7 +26,7 @@ async function savedTracks(token: string, lib: Library) {
   }
 }
 
-async function playlistTracks(token: string, playlistId: string, lib: Library) {
+export async function playlistTracks(token: string, playlistId: string, lib: Library) {
   // L'API Spotify a renommé /tracks en /items (et « track » en « item ») : on accepte les deux.
   for (const route of ["items", "tracks"]) {
     try {

@@ -10,6 +10,7 @@
 // sans cela on créait deux appareils, la musique jouait sur l'un et pause / avance agissaient sur l'autre.
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { TasteTrack } from "@/lib/taste";
+import { appUri } from "@/lib/links";
 
 /* ---------- Types minimaux des deux API Spotify ---------- */
 type SdkState = { paused: boolean; position: number; duration: number; track_window: { current_track: { id: string | null } } };
@@ -302,7 +303,7 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
                 <input className="slider volume" type="range" min={0} max={1} step={0.01} value={shownVol} aria-label="Volume"
                   style={{ "--pct": `${shownVol * 100}%` } as React.CSSProperties}
                   onChange={(e) => changeVolume(Number(e.target.value))} />
-                <a className="track-open" style={{ opacity: 1 }} href={current.url} target="_blank" rel="noreferrer" title="Ouvrir dans Spotify">↗</a>
+                <a className="track-open" style={{ opacity: 1 }} href={appUri(current.url)} title="Ouvrir dans l'application Spotify">↗</a>
               </div>
             </div>
           )}
@@ -313,7 +314,7 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
   );
 }
 
-export function PlayableTrack({ t, list, rank, onRemove }: { t: TasteTrack; list: TasteTrack[]; rank?: number; onRemove?: () => void }) {
+export function PlayableTrack({ t, list, rank, onRemove, onAdd }: { t: TasteTrack; list: TasteTrack[]; rank?: number; onRemove?: () => void; onAdd?: () => void }) {
   const { current, playing, play } = usePlayer();
   const isCurrent = current?.id === t.id;
   return (
@@ -334,7 +335,11 @@ export function PlayableTrack({ t, list, rank, onRemove }: { t: TasteTrack; list
         <div className="track-artist">{t.artist}</div>
       </span>
       <span className="track-actions">
-        <a className="track-open" href={t.url} target="_blank" rel="noreferrer" title="Ouvrir dans Spotify"
+        {onAdd && (
+          <button className="track-open track-add" title="Ajouter à une playlist…" aria-label={`Ajouter ${t.name} à une playlist`}
+            onClick={(e) => { e.stopPropagation(); onAdd(); }}>＋</button>
+        )}
+        <a className="track-open" href={appUri(t.url)} title="Ouvrir dans l'application Spotify"
           onClick={(e) => e.stopPropagation()}>↗</a>
         {onRemove && (
           <button className="track-open track-remove" title="Retirer des coups de cœur" aria-label={`Retirer ${t.name} des coups de cœur`}

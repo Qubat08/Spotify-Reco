@@ -5,6 +5,7 @@ import { readProfile } from "@/lib/profile";
 import { readTaste, pickImage } from "@/lib/taste";
 import { PlayableTrack } from "./player";
 import Nav from "./nav";
+import { appUri } from "@/lib/links";
 
 type Me = { display_name: string; images?: { url: string; width?: number | null }[] };
 
@@ -118,7 +119,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
           {taste.topArtists.length ? (
             <div className="artist-grid">
               {taste.topArtists.slice(0, 12).map((a, i) => (
-                <a className="artist" key={a.url} href={a.url} target="_blank" rel="noreferrer">
+                <a className="artist" key={a.url} href={appUri(a.url)} title="Ouvrir dans l'application Spotify">
                   {a.image ? <img className="artist-img" src={a.image} alt="" /> : <div className="artist-img" />}
                   <div className="artist-name">{a.name}</div>
                   <div className="artist-rank">#{i + 1}</div>

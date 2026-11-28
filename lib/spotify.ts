@@ -10,6 +10,10 @@ export const SCOPES = [
   "user-read-private",
   "user-read-playback-state",
   "user-modify-playback-state",
+  // Choix de la playlist où ajouter tes coups de cœur, et ajout aux titres likés
+  "playlist-read-private",
+  "playlist-read-collaborative",
+  "user-library-modify",
 ].join(" ");
 
 function env(name: string): string {

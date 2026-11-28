@@ -1,0 +1,97 @@
+// Où ajouter tes coups de cœur : tes titres likés Spotify ou n'importe laquelle de tes playlists.
+import { spotifyGet } from "./spotify";
+import { readFeedback, updateFeedback, liked, trackKey } from "./feedback";
+import { readLibrary, playlistTracks, rememberInLibrary, forgetLibrary, type Library } from "./library";
+import { api, addItems, createPlaylist } from "./playlist";
+
+export type Target = { id: string; name: string; image: string | null; count: number | null; kind: "liked" | "playlist" };
+export type AddTrack = { id: string; name: string; artist: string };
+
+// Erreur Spotify « autorisation manquante » : il faut se reconnecter pour obtenir les nouveaux droits.
+export class ScopeError extends Error {}
+const check = async (res: Response, what: string) => {
+  if (res.status === 401 || res.status === 403) throw new ScopeError(`${what} : Spotify demande une nouvelle autorisation (${res.status}).`);
+  if (!res.ok) throw new Error(`${what} impossible (${res.status}) : ${await res.text()}`);
+};
+
+type Pl = { id: string; name: string; collaborative: boolean; owner: { id: string }; images?: { url: string }[] | null;
+  tracks?: { total: number }; items?: { total: number } };
+
+export async function listTargets(token: string): Promise<Target[]> {
+  const me = await spotifyGet<{ id: string }>("/me", token);
+  const out: Target[] = [{ id: "liked", name: "Titres likés", image: null, count: null, kind: "liked" }];
+  for (let offset = 0; offset < 500; offset += 50) {
+    const res = await fetch(`https://api.spotify.com/v1/me/playlists?limit=50&offset=${offset}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    await check(res, "Lecture de tes playlists");
+    const page = (await res.json()) as { items: (Pl | null)[]; next: string | null };
+    for (const p of page.items) {
+      if (!p || !(p.owner?.id === me.id || p.collaborative)) continue; // seulement celles où tu peux ajouter des titres
+      out.push({ id: p.id, name: p.name, image: p.images?.[p.images.length - 1]?.url ?? p.images?.[0]?.url ?? null,
+        count: p.items?.total ?? p.tracks?.total ?? null, kind: "playlist" });
+    }
+    if (!page.next) break;
+  }
+  return out;
+}
+
+async function saveToLibrary(token: string, ids: string[]) {
+  for (let i = 0; i < ids.length; i += 40) {
+    const chunk = ids.slice(i, i + 40);
+    // Route récente (/me/library avec des URI), sinon l'ancienne (/me/tracks avec des id).
+    let res = await api("PUT", `/me/library?uris=${encodeURIComponent(chunk.map((id) => `spotify:track:${id}`).join(","))}`, token);
+    if (res.status === 404 || res.status === 405 || res.status === 400) res = await api("PUT", "/me/tracks", token, { ids: chunk });
+    await check(res, "Ajout aux titres likés");
+  }
+}
+
+export async function addToTarget(token: string, target: { id?: string; newName?: string }, tracks?: AddTrack[]):
+  Promise<{ added: number; skipped: number; target: { id: string; name: string }; url: string }> {
+  const fb = await readFeedback();
+  const list = tracks?.length ? tracks : liked(fb).slice().reverse(); // par défaut : tous les coups de cœur, du plus ancien au plus récent
+
+  // Cible : nouvelle playlist, titres likés ou playlist existante
+  let id = target.id ?? "";
+  let name = "";
+  if (target.newName) {
+    name = target.newName.trim().slice(0, 100);
+    try { id = await createPlaylist(token, name); }
+    catch (e) { if (/\((401|403)\)/.test(String(e))) throw new ScopeError(String(e)); throw e; }
+  }
+  if (!id) throw new Error("Aucune destination choisie.");
+
+  // Ce qui s'y trouve déjà (par id et par « artiste + titre », pour ignorer les autres versions du même morceau)
+  let present: Library;
+  if (id === "liked") present = await readLibrary(token, fb.playlistId);
+  else { present = { ids: new Set(), keys: new Set() }; if (!target.newName) await playlistTracks(token, id, present); }
+  const seen = new Set<string>();
+  const toAdd = list.filter((t) => {
+    const k = trackKey(t.artist, t.name);
+    if (present.ids.has(t.id) || present.keys.has(k) || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+
+  if (toAdd.length) {
+    if (id === "liked") {
+      await saveToLibrary(token, toAdd.map((t) => t.id));
+      for (const t of toAdd) rememberInLibrary(t.id, t.artist, t.name);
+    } else {
+      try { await addItems(token, id, toAdd.map((t) => `spotify:track:${t.id}`)); }
+      catch (e) { if (/\((401|403)\)/.test(String(e))) throw new ScopeError(String(e)); throw e; }
+      // La playlist « Spotify Reco – Coups de cœur » garde son suivi (pour pouvoir retirer un titre plus tard).
+      if (id === fb.playlistId) {
+        await updateFeedback((f) => { f.inPlaylist = [...new Set([...f.inPlaylist, ...toAdd.map((t) => t.id)])]; });
+        forgetLibrary();
+      }
+    }
+  }
+
+  if (!name) {
+    if (id === "liked") name = "Titres likés";
+    else { try { name = (await spotifyGet<{ name: string }>(`/playlists/${id}?fields=name`, token)).name; } catch { name = "ta playlist"; } }
+  }
+  return {
+    added: toAdd.length, skipped: list.length - toAdd.length, target: { id, name },
+    url: id === "liked" ? "spotify:collection:tracks" : `spotify:playlist:${id}`,
+  };
+}

@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Reco } from "@/lib/reco";
 import { usePlayer, PlayableTrack } from "../player";
+import { appUri } from "@/lib/links";
+import Picker, { addTo, loadLastTarget, resultText, type AddResult, type LastTarget } from "./picker";
 
 const STYLE_KEY = "spotifyReco.style";
 const CUSTOM_KEY = "spotifyReco.customStyles";
@@ -12,13 +14,11 @@ const save = (k: string, v: string | null) => { try { if (v === null) localStora
 
 type Props = {
   initialLikes: Reco[];
-  playlistUrl: string | null;
-  pendingInPlaylist: number;
   styles: string[];             // pastilles proposées (tes styles d'abord, styles bannis retirés)
   initialStyle: string | null;  // ?style=… dans l'adresse
 };
 
-export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist, styles, initialStyle }: Props) {
+export default function Discover({ initialLikes, styles, initialStyle }: Props) {
   const { current, playing, play } = usePlayer();
   const [style, setStyle] = useState<string | null>(initialStyle);
   const [custom, setCustom] = useState<string[]>([]);
@@ -30,8 +30,12 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist,
   const [anim, setAnim] = useState<"" | "out-left" | "out-right" | "out-down" | "in">("in");
   const [likes, setLikes] = useState<Reco[]>(initialLikes);
   const [sessionLikes, setSessionLikes] = useState(0);
-  const [pending, setPending] = useState(pendingInPlaylist);
-  const [playlist, setPlaylist] = useState<{ url: string | null; busy: boolean; msg: string | null }>({ url: playlistUrl, busy: false, msg: null });
+  // Ajout à une playlist / aux titres likés
+  const [lastTarget, setLastTarget] = useState<LastTarget | null>(null);
+  const [picker, setPicker] = useState<{ tracks?: Reco[]; title: string } | null>(null);
+  const [addState, setAddState] = useState<{ busy: boolean; msg: string | null; url: string | null; reconnect?: boolean }>({ busy: false, msg: null, url: null });
+  const pickerOpen = useRef(false);
+  pickerOpen.current = !!picker;
   const interacted = useRef(false); // le navigateur n'autorise le son qu'après un premier clic
   const busy = useRef(false);
   const styleRef = useRef(style);
@@ -108,7 +112,7 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist,
     interacted.current = true;
     const id = requestId.current;
     setAnim(liked === true ? "out-right" : liked === false ? "out-left" : "out-down");
-    if (liked) { setLikes((l) => [reco, ...l.filter((x) => x.id !== reco.id)]); setSessionLikes((n) => n + 1); setPending((n) => n + 1); }
+    if (liked) { setLikes((l) => [reco, ...l.filter((x) => x.id !== reco.id)]); setSessionLikes((n) => n + 1); }
     const wait = new Promise((r) => setTimeout(r, 260));
     try {
       const [res] = await Promise.all([
@@ -137,7 +141,7 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist,
       const el = e.target as HTMLElement | null;
       const typing = el?.closest("textarea, select, [contenteditable=true]")
         || (el instanceof HTMLInputElement && !["range", "button", "checkbox", "radio", "submit"].includes(el.type));
-      if (typing) return;
+      if (typing || pickerOpen.current) return;
       if (["ArrowRight", "ArrowLeft", "ArrowDown", " "].includes(e.key)) {
         e.stopPropagation();
         if (el && el !== document.body && el.matches("input[type=range], button")) el.blur();
@@ -161,13 +165,12 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist,
     try {
       const r = await fetch(`/api/reco/likes?id=${encodeURIComponent(t.id)}`, { method: "DELETE" }).then((r) => r.json());
       if (r.error) throw new Error(r.error);
-      if (!r.fromPlaylist) setPending((n) => Math.max(0, n - 1)); // il n'était pas encore dans la playlist
       setUndo((u) => (u && u.t.id === t.id ? { ...u, fromPlaylist: r.fromPlaylist } : u));
-      if (r.warning) setPlaylist((p) => ({ ...p, msg: "Retiré de tes coups de cœur, mais pas de la playlist Spotify (réessaie plus tard)." }));
+      if (r.warning) setAddState((s) => ({ ...s, msg: "Retiré de tes coups de cœur, mais pas de la playlist Spotify Reco (réessaie plus tard)." }));
     } catch {
       setLikes((l) => (l.some((x) => x.id === t.id) ? l : [...l.slice(0, index), t, ...l.slice(index)]));
       setUndo(null);
-      setPlaylist((p) => ({ ...p, msg: "Impossible de retirer ce titre, réessaie." }));
+      setAddState((s) => ({ ...s, msg: "Impossible de retirer ce titre, réessaie." }));
     }
   }
 
@@ -177,19 +180,25 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist,
     setUndo(null);
     if (undoTimer.current) clearTimeout(undoTimer.current);
     setLikes((l) => (l.some((x) => x.id === t.id) ? l : [...l.slice(0, index), t, ...l.slice(index)]));
-    setPending((n) => n + 1); // à rajouter dans la playlist au prochain clic
     await fetch("/api/reco/likes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: t.id }) }).catch(() => {});
   }
 
-  async function savePlaylist() {
-    setPlaylist((p) => ({ ...p, busy: true, msg: null }));
-    try {
-      const r = await fetch("/api/reco/playlist", { method: "POST" }).then((r) => r.json());
-      if (r.error) throw new Error(r.error);
-      setPending(0);
-      setPlaylist({ url: r.url, busy: false, msg: r.added ? `${r.added} titre${r.added > 1 ? "s" : ""} ajouté${r.added > 1 ? "s" : ""} à la playlist ✓` : "La playlist est déjà à jour ✓" });
-    } catch (e) {
-      setPlaylist((p) => ({ ...p, busy: false, msg: `Erreur : ${(e as Error).message}` }));
+  useEffect(() => { setLastTarget(loadLastTarget()); }, []);
+
+  const added = (r: AddResult) => {
+    setPicker(null);
+    setLastTarget(r.target);
+    setAddState({ busy: false, msg: resultText(r), url: r.url });
+  };
+
+  // Bouton rapide : ajoute tous les coups de cœur à la dernière destination choisie.
+  async function quickAdd() {
+    if (!lastTarget) { setPicker({ title: "Ajouter mes coups de cœur à…" }); return; }
+    setAddState({ busy: true, msg: null, url: null });
+    try { added(await addTo({ id: lastTarget.id })); }
+    catch (e) {
+      const reconnect = (e as { reconnect?: boolean }).reconnect;
+      setAddState({ busy: false, url: null, reconnect, msg: reconnect ? "Spotify demande une nouvelle autorisation." : `Erreur : ${(e as Error).message}` });
     }
   }
 
@@ -249,7 +258,11 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist,
               <span className="why">{reco.why}</span>
               <h2 className="disc-title">{reco.name}</h2>
               <p className="disc-artist">{reco.artist}</p>
-              <a className="disc-open" href={reco.url} target="_blank" rel="noreferrer">Ouvrir dans Spotify ↗</a>
+              <div className="disc-links">
+                <a className="disc-open" href={appUri(reco.url)} title="Ouvrir dans l'application Spotify">Ouvrir dans Spotify ↗</a>
+                <a className="disc-open" href={reco.url} target="_blank" rel="noreferrer" title="Ouvrir sur open.spotify.com">version web</a>
+                <button className="disc-open link-plain" onClick={() => setPicker({ tracks: [reco], title: `Ajouter « ${reco.name} » à…` })}>＋ Ajouter à une playlist</button>
+              </div>
             </div>
             <div className="disc-actions">
               <button className="vote no" onClick={() => answer(false)} aria-label="J'aime pas"><span>✕</span>J&apos;aime pas</button>
@@ -267,22 +280,30 @@ export default function Discover({ initialLikes, playlistUrl, pendingInPlaylist,
           <div className="section-head">
             <h2>Mes coups de cœur <span className="muted">({likes.length})</span></h2>
             <div className="row-actions">
-              {playlist.url && <a className="btn ghost" href={playlist.url} target="_blank" rel="noreferrer">Ouvrir la playlist ↗</a>}
-              <button className="btn secondary" onClick={savePlaylist} disabled={playlist.busy || !likes.length || (pending === 0 && !!playlist.url)}>
-                {playlist.busy ? "Ajout…" : playlist.url ? `Ajouter à la playlist${pending ? ` (${pending})` : ""}` : "Ajouter à une playlist Spotify"}
-              </button>
+              {addState.url && <a className="btn ghost" href={addState.url} title="Ouvrir dans l'application Spotify">Ouvrir ↗</a>}
+              <div className="split-btn">
+                <button className="btn secondary" onClick={quickAdd} disabled={addState.busy || !likes.length}
+                  title={lastTarget ? `Ajouter tous mes coups de cœur à ${lastTarget.name}` : undefined}>
+                  {addState.busy ? "Ajout…" : lastTarget ? `Ajouter à ${lastTarget.id === "liked" ? "mes titres likés" : lastTarget.name}` : "Ajouter à une playlist…"}
+                </button>
+                {lastTarget && <button className="btn secondary caret" onClick={() => setPicker({ title: "Ajouter mes coups de cœur à…" })} disabled={!likes.length} aria-label="Choisir une autre playlist">▾</button>}
+              </div>
             </div>
           </div>
-          {playlist.msg && <p className="muted" style={{ marginBottom: 12 }}>{playlist.msg}</p>}
+          {addState.msg && <p className="muted" style={{ marginBottom: 12 }}>{addState.msg}
+            {addState.reconnect && <> <a className="btn ghost" href="/api/auth/login">Reconnecter Spotify</a></>}</p>}
           {likes.length ? (
-            <div className="tracks">{likes.map((t) => <PlayableTrack key={t.id} t={t} list={likes} onRemove={() => removeLike(t)} />)}</div>
+            <div className="tracks">{likes.map((t) => <PlayableTrack key={t.id} t={t} list={likes} onRemove={() => removeLike(t)}
+              onAdd={() => setPicker({ tracks: [t], title: `Ajouter « ${t.name} » à…` })} />)}</div>
           ) : <p className="empty">Tes titres aimés apparaîtront ici.</p>}
         </div>
       </section>
 
+      {picker && <Picker tracks={picker.tracks} title={picker.title} onClose={() => setPicker(null)} onDone={added} />}
+
       {undo && (
         <div className="toast" role="status">
-          <span>« {undo.t.name} » retiré de tes coups de cœur{undo.fromPlaylist ? " et de la playlist" : ""}.</span>
+          <span>« {undo.t.name} » retiré de tes coups de cœur{undo.fromPlaylist ? " et de la playlist Spotify Reco" : ""}.</span>
           <button className="btn ghost" onClick={undoRemove}>Annuler</button>
         </div>
       )}
