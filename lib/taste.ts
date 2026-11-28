@@ -12,7 +12,7 @@ type Track = {
 };
 
 export type TasteArtist = { name: string; url: string; image: string | null };
-export type TasteTrack = { name: string; artist: string; album: string; url: string; image: string | null };
+export type TasteTrack = { id: string; name: string; artist: string; album: string; url: string; image: string | null };
 
 export type Taste = {
   topArtists: TasteArtist[];
@@ -29,6 +29,7 @@ export function pickImage(images?: Image[]): string | null {
 }
 
 const fmt = (t: Track): TasteTrack => ({
+  id: t.id,
   name: t.name,
   artist: t.artists.map((a) => a.name).join(", "),
   album: t.album?.name ?? "",

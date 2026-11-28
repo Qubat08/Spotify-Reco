@@ -2,7 +2,8 @@ import Link from "next/link";
 import { getAccessToken } from "@/lib/session";
 import { spotifyGet } from "@/lib/spotify";
 import { readProfile } from "@/lib/profile";
-import { readTaste, pickImage, type TasteTrack } from "@/lib/taste";
+import { readTaste, pickImage } from "@/lib/taste";
+import { PlayerProvider, PlayableTrack } from "./player";
 import Nav from "./nav";
 
 type Me = { display_name: string; images?: { url: string; width?: number | null }[] };
@@ -10,19 +11,6 @@ type Me = { display_name: string; images?: { url: string; width?: number | null 
 export const dynamic = "force-dynamic";
 
 const ADVENTURE = ["", "Très proche de mes goûts", "Plutôt proche", "Un peu des deux", "Plutôt dépaysant", "Surprends-moi"];
-
-function TrackRow({ t, rank }: { t: TasteTrack; rank?: number }) {
-  return (
-    <a className={`track ${rank ? "" : "no-rank"}`} href={t.url} target="_blank" rel="noreferrer">
-      {rank && <span className="track-rank">{rank}</span>}
-      {t.image ? <img className="cover" src={t.image} alt="" /> : <span className="cover" />}
-      <span className="track-text">
-        <div className="track-name">{t.name}</div>
-        <div className="track-artist">{t.artist}</div>
-      </span>
-    </a>
-  );
-}
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
@@ -62,7 +50,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   const firstName = me.display_name?.split(" ")[0] ?? "";
 
   return (
-    <>
+    <PlayerProvider>
       <Nav user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
       <main>
         <section className="hero">
@@ -142,16 +130,16 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
 
         <section className="section two-col">
           <div className="card">
-            <div className="section-head"><h2>Top titres</h2></div>
+            <div className="section-head"><h2>Top titres</h2><span className="muted">Clique pour écouter</span></div>
             <div className="tracks">
-              {taste.topTracks.slice(0, 10).map((t, i) => <TrackRow key={t.url} t={t} rank={i + 1} />)}
+              {taste.topTracks.slice(0, 10).map((t, i) => <PlayableTrack key={t.id} t={t} rank={i + 1} />)}
               {!taste.topTracks.length && <p className="empty">Rien pour l&apos;instant.</p>}
             </div>
           </div>
           <div className="card">
             <div className="section-head"><h2>Derniers likes</h2></div>
             <div className="tracks">
-              {taste.savedTracks.slice(0, 8).map((t) => <TrackRow key={t.url} t={t} />)}
+              {taste.savedTracks.slice(0, 8).map((t) => <PlayableTrack key={t.id} t={t} />)}
               {!taste.savedTracks.length && <p className="empty">Aucun titre liké.</p>}
             </div>
           </div>
@@ -159,6 +147,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
 
         <p className="muted next-step">Bientôt : la boucle « j&apos;aime / j&apos;aime pas » avec des titres proposés par Last.fm.</p>
       </main>
-    </>
+    </PlayerProvider>
   );
 }
