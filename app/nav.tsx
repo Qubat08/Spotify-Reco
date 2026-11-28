@@ -1,13 +1,21 @@
 import Link from "next/link";
 
 // Barre du haut, commune à toutes les pages.
-export default function Nav({ user }: { user?: { name: string; image: string | null } | null }) {
+export default function Nav({ user, active }: { user?: { name: string; image: string | null } | null; active?: "home" | "discover" }) {
   return (
     <header className="nav">
-      <Link href="/" className="brand">
-        <span className="brand-logo">♪</span>
-        Spotify Reco
-      </Link>
+      <div className="nav-left">
+        <Link href="/" className="brand">
+          <span className="brand-logo">♪</span>
+          Spotify Reco
+        </Link>
+        {user && (
+          <nav className="nav-links">
+            <Link href="/" className={active === "home" ? "on" : ""}>Accueil</Link>
+            <Link href="/decouvrir" className={active === "discover" ? "on" : ""}>Découvrir</Link>
+          </nav>
+        )}
+      </div>
       {user && (
         <div className="nav-right">
           <span className="nav-name">{user.name}</span>

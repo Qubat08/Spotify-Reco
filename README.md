@@ -17,9 +17,9 @@ avec des recommandations fournies par Last.fm.
 
 1. Mise en place et connexion Spotify ✅
 2. Lecture de tes goûts (top artistes/titres, titres likés) + questions de départ (styles écoutés, style à bannir…) ✅
-3. Boucle « j'aime / j'aime pas » avec Last.fm, lecteur Spotify intégré, ajout à une playlist
+3. Boucle « j'aime / j'aime pas » avec Last.fm (page Découvrir), lecteur Spotify intégré, ajout à une playlist ✅
 4. Recommandations par style
 
 ## Où sont stockées tes données ?
 
-Tes réponses aux questions de départ sont enregistrées dans `data/profile.json`, sur ton PC uniquement (ce dossier n'est pas envoyé sur GitHub).
+Tes réponses aux questions de départ sont enregistrées dans `data/profile.json`, et tes « j'aime / j'aime pas » dans `data/feedback.json`, sur ton PC uniquement (ce dossier n'est pas envoyé sur GitHub).

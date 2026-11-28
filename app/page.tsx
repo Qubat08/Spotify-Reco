@@ -3,7 +3,7 @@ import { getAccessToken } from "@/lib/session";
 import { spotifyGet } from "@/lib/spotify";
 import { readProfile } from "@/lib/profile";
 import { readTaste, pickImage } from "@/lib/taste";
-import { PlayerProvider, PlayableTrack } from "./player";
+import { PlayableTrack } from "./player";
 import Nav from "./nav";
 
 type Me = { display_name: string; images?: { url: string; width?: number | null }[] };
@@ -50,8 +50,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
   const firstName = me.display_name?.split(" ")[0] ?? "";
 
   return (
-    <PlayerProvider>
-      <Nav user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
+    <>
+      <Nav active="home" user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
       <main>
         <section className="hero">
           <span className="eyebrow">Ton espace</span>
@@ -145,8 +145,15 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
           </div>
         </section>
 
-        <p className="muted next-step">Bientôt : la boucle « j&apos;aime / j&apos;aime pas » avec des titres proposés par Last.fm.</p>
+        <section className="discover-cta">
+          <div>
+            <span className="eyebrow">Nouveau</span>
+            <h2>Prêt pour des découvertes ?</h2>
+            <p>Des titres d&apos;artistes que tu ne connais pas encore, choisis à partir de tes goûts. Tu dis si tu aimes, et ça s&apos;affine.</p>
+          </div>
+          <Link className="btn lg" href="/decouvrir">Découvrir →</Link>
+        </section>
       </main>
-    </PlayerProvider>
+    </>
   );
 }

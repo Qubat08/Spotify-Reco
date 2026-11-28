@@ -1,20 +1,23 @@
 "use client";
-// Lecteur intégré au site.
+// Lecteur intégré au site, partagé par toutes les pages (monté une seule fois dans app/layout.tsx).
 // - Mode principal : Web Playback SDK de Spotify → titres complets (compte Premium requis).
 //   Le site devient un « appareil » Spotify Connect nommé « Spotify Reco ».
 // - Secours : si le SDK n'est pas disponible (compte gratuit, navigateur incompatible…),
 //   lecteur officiel intégré (iframe) qui ne joue que des extraits de 30 s.
+//
+// Important : le lecteur SDK est un objet UNIQUE pour tout l'onglet (variable de module).
+// React peut monter les composants deux fois (mode strict en développement, changement de page) :
+// sans cela on créait deux appareils, la musique jouait sur l'un et pause / avance agissaient sur l'autre.
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { TasteTrack } from "@/lib/taste";
 
 /* ---------- Types minimaux des deux API Spotify ---------- */
-type SdkState = {
-  paused: boolean; position: number; duration: number;
-  track_window: { current_track: { id: string | null; uri: string; name: string; artists: { name: string }[]; album: { images: { url: string }[] } } };
-};
+type SdkState = { paused: boolean; position: number; duration: number; track_window: { current_track: { id: string | null } } };
 type SdkPlayer = {
   connect: () => Promise<boolean>; disconnect: () => void; activateElement: () => Promise<void>;
-  togglePlay: () => Promise<void>; seek: (ms: number) => Promise<void>; getCurrentState: () => Promise<SdkState | null>;
+  togglePlay: () => Promise<void>; pause: () => Promise<void>; resume: () => Promise<void>;
+  seek: (ms: number) => Promise<void>; setVolume: (v: number) => Promise<void>;
+  getCurrentState: () => Promise<SdkState | null>;
   addListener: (ev: string, cb: (arg: never) => void) => void;
 };
 type EmbedController = { loadUri: (uri: string) => void; play: () => void; togglePlay: () => void;
@@ -29,117 +32,161 @@ declare global {
   }
 }
 
-function loadScript(src: string) {
-  const s = document.createElement("script");
-  s.src = src; s.async = true;
-  document.body.appendChild(s);
-}
-
 async function getToken(): Promise<string> {
   const r = await fetch("/api/player/token", { cache: "no-store" });
   if (!r.ok) throw new Error("non connecté");
   return (await r.json()).access_token;
 }
 
+/* ---------- Volume mémorisé ---------- */
+const VOL_KEY = "spotifyReco.volume";
+function savedVolume(): number {
+  try { const v = Number(localStorage.getItem(VOL_KEY)); return Number.isFinite(v) && localStorage.getItem(VOL_KEY) !== null ? Math.min(1, Math.max(0, v)) : 0.7; }
+  catch { return 0.7; }
+}
+function storeVolume(v: number) { try { localStorage.setItem(VOL_KEY, String(v)); } catch { /* stockage indisponible */ } }
+
+/* ---------- Lecteur SDK unique (hors React) ---------- */
+type SdkEvent =
+  | { type: "ready" } | { type: "state"; state: SdkState }
+  | { type: "error"; kind: "init" | "auth" | "account" | "timeout" } | { type: "autoplay" };
+const sdk = {
+  started: false,
+  player: null as SdkPlayer | null,
+  deviceId: null as string | null,
+  failed: null as null | "init" | "auth" | "account" | "timeout",
+  listeners: new Set<(e: SdkEvent) => void>(),
+};
+const emit = (e: SdkEvent) => sdk.listeners.forEach((l) => l(e));
+
+function startSdk() {
+  if (sdk.started) return;
+  sdk.started = true;
+  const fail = (kind: "init" | "auth" | "account" | "timeout") => { if (!sdk.deviceId) { sdk.failed = kind; emit({ type: "error", kind }); } };
+  const timeout = setTimeout(() => fail("timeout"), 15000);
+  window.onSpotifyWebPlaybackSDKReady = () => {
+    if (sdk.player || !window.Spotify) return; // garde-fou : un seul lecteur
+    const p = new window.Spotify.Player({ name: "Spotify Reco", getOAuthToken: (cb) => { getToken().then(cb).catch(() => {}); }, volume: savedVolume() });
+    sdk.player = p;
+    const on = (ev: string, cb: (a: never) => void) => p.addListener(ev, cb);
+    on("ready", (({ device_id }: { device_id: string }) => { clearTimeout(timeout); sdk.deviceId = device_id; sdk.failed = null; emit({ type: "ready" }); }) as never);
+    on("not_ready", (() => { sdk.deviceId = null; }) as never);
+    on("initialization_error", (() => { clearTimeout(timeout); fail("init"); }) as never);
+    on("authentication_error", (() => { clearTimeout(timeout); sdk.failed = "auth"; emit({ type: "error", kind: "auth" }); }) as never);
+    on("account_error", (() => { clearTimeout(timeout); fail("account"); }) as never);
+    on("autoplay_failed", (() => emit({ type: "autoplay" })) as never);
+    on("player_state_changed", ((s: SdkState | null) => { if (s) emit({ type: "state", state: s }); }) as never);
+    p.connect();
+  };
+  const s = document.createElement("script");
+  s.src = "https://sdk.scdn.co/spotify-player.js";
+  s.async = true;
+  document.body.appendChild(s);
+}
+
+/* ---------- Lecteur de secours (iframe, extraits 30 s) : unique lui aussi ---------- */
+const embed = { started: false, ctrl: null as EmbedController | null, pending: null as string | null, onPlaying: (_: boolean) => {} };
+function startEmbed(holder: HTMLElement, firstUri: string | null) {
+  if (embed.started) return;
+  embed.started = true;
+  embed.pending = firstUri;
+  window.onSpotifyIframeApiReady = (api) => {
+    const el = document.createElement("div");
+    holder.appendChild(el);
+    api.createController(el, { uri: firstUri ?? "spotify:track:4uLU6hMCjMI75M1A2tKUQC", width: "100%", height: 80 }, (c) => {
+      embed.ctrl = c;
+      c.addListener("playback_update", (e) => embed.onPlaying(!e.data.isPaused));
+      if (embed.pending) { c.loadUri(embed.pending); c.play(); embed.pending = null; }
+    });
+  };
+  const s = document.createElement("script");
+  s.src = "https://open.spotify.com/embed/iframe-api/v1";
+  s.async = true;
+  document.body.appendChild(s);
+}
+
 const fmtTime = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
-/* ---------- Contexte partagé par les lignes de titres ---------- */
+/* ---------- Contexte partagé ---------- */
 type Mode = "loading" | "sdk" | "embed";
 type Ctx = { current: TasteTrack | null; playing: boolean; play: (t: TasteTrack, list: TasteTrack[]) => void };
 const PlayerContext = createContext<Ctx>({ current: null, playing: false, play: () => {} });
 export const usePlayer = () => useContext(PlayerContext);
 
-export function PlayerProvider({ children }: { children: React.ReactNode }) {
+const NOTICES: Record<string, { text: string; reconnect?: boolean }> = {
+  init: { text: "Ton navigateur ne permet pas la lecture complète : lecture d'extraits de 30 s." },
+  auth: { text: "Reconnecte Spotify pour écouter les titres en entier (extraits de 30 s en attendant).", reconnect: true },
+  account: { text: "La lecture complète demande un compte Spotify Premium : lecture d'extraits de 30 s." },
+  timeout: { text: "Le lecteur Spotify n'a pas pu démarrer : lecture d'extraits de 30 s." },
+};
+
+export function PlayerProvider({ children, enabled = true }: { children: React.ReactNode; enabled?: boolean }) {
   const [mode, setMode] = useState<Mode>("loading");
   const [notice, setNotice] = useState<{ text: string; reconnect?: boolean } | null>(null);
   const [current, setCurrent] = useState<TasteTrack | null>(null);
   const [playing, setPlaying] = useState(false);
   const [pos, setPos] = useState({ position: 0, duration: 0, at: 0 });
+  const [scrub, setScrub] = useState<number | null>(null); // position pendant qu'on fait glisser la barre
+  const [volume, setVolume] = useState(0.7);
+  const [muted, setMuted] = useState(false);
   const [, tick] = useState(0);
 
   const modeRef = useRef<Mode>("loading");
-  const sdk = useRef<SdkPlayer | null>(null);
-  const deviceId = useRef<string | null>(null);
   const queue = useRef<TasteTrack[]>([]);
   const pending = useRef<TasteTrack | null>(null);
   const embedHolder = useRef<HTMLDivElement>(null);
-  const embed = useRef<EmbedController | null>(null);
+  const currentRef = useRef<TasteTrack | null>(null);
+  currentRef.current = current;
 
   const switchMode = (m: Mode) => { modeRef.current = m; setMode(m); };
 
-  /* --- Secours : lecteur iframe (extraits) --- */
-  const startEmbed = useCallback((first?: TasteTrack | null) => {
+  const goEmbed = useCallback((kind: string, first?: TasteTrack | null) => {
+    setNotice(NOTICES[kind] ?? null);
     if (modeRef.current === "embed") return;
     switchMode("embed");
-    const init = (api: EmbedApi) => {
-      if (!embedHolder.current || embed.current) return;
-      const el = document.createElement("div");
-      embedHolder.current.appendChild(el);
-      const uri = `spotify:track:${(first ?? pending.current)?.id ?? "4uLU6hMCjMI75M1A2tKUQC"}`;
-      api.createController(el, { uri, width: "100%", height: 80 }, (c) => {
-        embed.current = c;
-        c.addListener("playback_update", (e) => setPlaying(!e.data.isPaused));
-        const p = first ?? pending.current;
-        if (p) { c.loadUri(`spotify:track:${p.id}`); c.play(); pending.current = null; }
-      });
-    };
-    window.onSpotifyIframeApiReady = init;
-    loadScript("https://open.spotify.com/embed/iframe-api/v1");
+    if (embedHolder.current) startEmbed(embedHolder.current, (first ?? pending.current) ? `spotify:track:${(first ?? pending.current)!.id}` : null);
+    pending.current = null;
   }, []);
 
-  /* --- Lecture d'un titre sur l'appareil « Spotify Reco » --- */
   const playOnSdk = useCallback(async (t: TasteTrack) => {
     try {
       const token = await getToken();
-      const res = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${deviceId.current}`, {
+      const res = await fetch(`https://api.spotify.com/v1/me/player/play?device_id=${sdk.deviceId}`, {
         method: "PUT",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ uris: [`spotify:track:${t.id}`] }),
       });
-      if (res.status === 401 || res.status === 403) {
-        setNotice({ text: "Spotify demande une nouvelle autorisation pour lire les titres en entier.", reconnect: true });
-        startEmbed(t);
-      } else if (!res.ok && res.status !== 202) {
-        setNotice({ text: `Lecture impossible (${res.status}). Réessaie dans un instant.` });
-      }
+      if (res.status === 401 || res.status === 403) goEmbed("auth", t);
+      else if (!res.ok && res.status !== 202) setNotice({ text: `Lecture impossible (${res.status}). Réessaie dans un instant.` });
     } catch {
       setNotice({ text: "Lecture impossible : connexion à Spotify perdue.", reconnect: true });
     }
-  }, [startEmbed]);
+  }, [goEmbed]);
 
-  /* --- Démarrage du SDK au chargement de la page --- */
+  // Branche ce composant sur le lecteur unique (sans jamais en créer un second).
   useEffect(() => {
-    let player: SdkPlayer | null = null;
-    const fail = (text: string, reconnect = false) => { setNotice({ text, reconnect }); startEmbed(); };
-    // Sans réponse du SDK au bout de 15 s, on bascule sur les extraits.
-    const timeout = setTimeout(() => { if (modeRef.current === "loading") fail("Le lecteur Spotify n'a pas pu démarrer : lecture d'extraits de 30 s."); }, 15000);
-
-    window.onSpotifyWebPlaybackSDKReady = () => {
-      if (!window.Spotify) return;
-      player = new window.Spotify.Player({ name: "Spotify Reco", getOAuthToken: (cb) => { getToken().then(cb).catch(() => {}); }, volume: 0.7 });
-      sdk.current = player;
-      player.addListener("ready", (({ device_id }: { device_id: string }) => {
-        clearTimeout(timeout);
-        deviceId.current = device_id;
-        switchMode("sdk");
-        if (pending.current) { const p = pending.current; pending.current = null; playOnSdk(p); }
-      }) as (a: never) => void);
-      player.addListener("not_ready", (() => { deviceId.current = null; }) as (a: never) => void);
-      player.addListener("initialization_error", (() => { clearTimeout(timeout); fail("Ton navigateur ne permet pas la lecture complète : lecture d'extraits de 30 s."); }) as (a: never) => void);
-      player.addListener("authentication_error", (() => { clearTimeout(timeout); fail("Reconnecte Spotify pour écouter les titres en entier (extraits de 30 s en attendant).", true); }) as (a: never) => void);
-      player.addListener("account_error", (() => { clearTimeout(timeout); fail("La lecture complète demande un compte Spotify Premium : lecture d'extraits de 30 s."); }) as (a: never) => void);
-      player.addListener("autoplay_failed", (() => { setNotice({ text: "Le navigateur a bloqué la lecture : clique sur ▶ dans la barre du bas." }); }) as (a: never) => void);
-      player.addListener("player_state_changed", ((s: SdkState | null) => {
-        if (!s) return;
-        setPlaying(!s.paused);
-        setPos({ position: s.position, duration: s.duration, at: Date.now() });
-      }) as (a: never) => void);
-      player.connect();
+    if (!enabled) return;
+    setVolume(savedVolume());
+    embed.onPlaying = setPlaying;
+    const onEvent = (e: SdkEvent) => {
+      if (e.type === "ready") {
+        if (modeRef.current !== "embed") switchMode("sdk");
+        if (pending.current && modeRef.current === "sdk") { const p = pending.current; pending.current = null; playOnSdk(p); }
+      } else if (e.type === "state") {
+        setPlaying(!e.state.paused);
+        setPos({ position: e.state.position, duration: e.state.duration, at: Date.now() });
+      } else if (e.type === "error") {
+        goEmbed(e.kind);
+      } else if (e.type === "autoplay") {
+        setNotice({ text: "Le navigateur a bloqué la lecture : clique sur ▶ dans la barre du bas." });
+      }
     };
-    loadScript("https://sdk.scdn.co/spotify-player.js");
-
-    return () => { clearTimeout(timeout); player?.disconnect(); };
-  }, [playOnSdk, startEmbed]);
+    sdk.listeners.add(onEvent);
+    if (sdk.deviceId) switchMode("sdk");
+    else if (sdk.failed) goEmbed(sdk.failed);
+    startSdk();
+    return () => { sdk.listeners.delete(onEvent); };
+  }, [enabled, playOnSdk, goEmbed]);
 
   // Fait avancer la barre de progression pendant la lecture.
   useEffect(() => {
@@ -148,25 +195,32 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => clearInterval(id);
   }, [playing, mode]);
 
+  const togglePlay = useCallback(() => {
+    if (modeRef.current === "sdk") {
+      sdk.player?.activateElement();
+      sdk.player?.togglePlay();
+      setPlaying((p) => !p); // retour visuel immédiat, corrigé par l'événement suivant
+      setPos((p) => ({ ...p, position: p.position + (playing ? Date.now() - p.at : 0), at: Date.now() }));
+    } else if (modeRef.current === "embed") embed.ctrl?.togglePlay();
+  }, [playing]);
+
   const play = useCallback((t: TasteTrack, list: TasteTrack[]) => {
     queue.current = list;
-    if (current?.id === t.id) { // re-clic sur le titre en cours = pause / lecture
-      if (modeRef.current === "sdk") sdk.current?.togglePlay();
-      else embed.current?.togglePlay();
-      return;
-    }
+    if (currentRef.current?.id === t.id) { togglePlay(); return; } // re-clic sur le titre en cours = pause / lecture
     setCurrent(t);
     setNotice((n) => (n?.reconnect ? n : null));
     setPos({ position: 0, duration: 0, at: Date.now() });
     if (modeRef.current === "sdk") {
-      sdk.current?.activateElement(); // le clic est un geste utilisateur : autorise le son
+      sdk.player?.activateElement(); // le clic est un geste utilisateur : autorise le son
       playOnSdk(t);
-    } else if (modeRef.current === "embed" && embed.current) {
-      embed.current.loadUri(`spotify:track:${t.id}`); embed.current.play();
+    } else if (modeRef.current === "embed" && embed.ctrl) {
+      embed.ctrl.loadUri(`spotify:track:${t.id}`); embed.ctrl.play();
+    } else if (modeRef.current === "embed") {
+      embed.pending = `spotify:track:${t.id}`;
     } else {
       pending.current = t; // le lecteur démarre encore : on jouera le titre dès qu'il est prêt
     }
-  }, [current, playOnSdk]);
+  }, [playOnSdk, togglePlay]);
 
   const step = (dir: 1 | -1) => {
     const list = queue.current;
@@ -175,59 +229,82 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (next) play(next, list);
   };
 
-  const elapsed = Math.min(pos.duration, pos.position + (playing ? Date.now() - pos.at : 0));
-  const pct = pos.duration ? (elapsed / pos.duration) * 100 : 0;
+  const elapsed = scrub ?? Math.min(pos.duration, pos.position + (playing ? Date.now() - pos.at : 0));
   const idx = queue.current.findIndex((x) => x.id === current?.id);
 
-  const seek = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!pos.duration) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const ms = Math.round(((e.clientX - r.left) / r.width) * pos.duration);
-    sdk.current?.seek(ms);
-    setPos({ position: ms, duration: pos.duration, at: Date.now() });
+  const commitSeek = (ms: number) => {
+    setScrub(null);
+    sdk.player?.seek(ms);
+    setPos((p) => ({ ...p, position: ms, at: Date.now() }));
   };
+
+  const changeVolume = (v: number) => {
+    setVolume(v); setMuted(false);
+    sdk.player?.setVolume(v);
+    storeVolume(v);
+  };
+  const toggleMute = () => {
+    const m = !muted;
+    setMuted(m);
+    sdk.player?.setVolume(m ? 0 : volume || 0.5);
+    if (!m && volume === 0) { setVolume(0.5); storeVolume(0.5); }
+  };
+  const shownVol = muted ? 0 : volume;
 
   return (
     <PlayerContext.Provider value={{ current, playing, play }}>
       {children}
-      <div className={`player-bar ${current || notice ? "open" : ""}`}>
-        {notice && (
-          <div className="player-notice">
-            <span>{notice.text}</span>
-            {notice.reconnect && <a className="btn ghost" href="/api/auth/login">Reconnecter Spotify</a>}
-            <button className="btn ghost" onClick={() => setNotice(null)} aria-label="Fermer">✕</button>
-          </div>
-        )}
-        {mode !== "embed" && current && (
-          <div className="player-inner sdk">
-            <div className="np">
-              {current.image ? <img className="cover" src={current.image} alt="" /> : <span className="cover" />}
-              <div className="track-text">
-                <div className="track-name">{current.name}</div>
-                <div className="track-artist">{current.artist}</div>
-              </div>
+      {enabled && (
+        <div className={`player-bar ${current || notice ? "open" : ""}`}>
+          {notice && (
+            <div className="player-notice">
+              <span>{notice.text}</span>
+              {notice.reconnect && <a className="btn ghost" href="/api/auth/login">Reconnecter Spotify</a>}
+              <button className="btn ghost" onClick={() => setNotice(null)} aria-label="Fermer">✕</button>
             </div>
-            <div className="controls">
-              <div className="buttons">
-                <button className="ctrl" onClick={() => step(-1)} disabled={idx <= 0} aria-label="Précédent">⏮</button>
-                <button className="ctrl main" onClick={() => (mode === "sdk" ? sdk.current?.togglePlay() : null)} aria-label={playing ? "Pause" : "Lecture"}>
-                  {mode === "loading" ? "…" : playing ? "❚❚" : "▶"}
+          )}
+          {mode !== "embed" && current && (
+            <div className="player-inner sdk">
+              <div className="np">
+                {current.image ? <img className="cover" src={current.image} alt="" /> : <span className="cover" />}
+                <div className="track-text">
+                  <div className="track-name">{current.name}</div>
+                  <div className="track-artist">{current.artist}</div>
+                </div>
+              </div>
+              <div className="controls">
+                <div className="buttons">
+                  <button className="ctrl" onClick={() => step(-1)} disabled={idx <= 0} aria-label="Précédent">⏮</button>
+                  <button className="ctrl main" onClick={togglePlay} disabled={mode !== "sdk"} aria-label={playing ? "Pause" : "Lecture"}>
+                    {mode === "loading" ? "…" : playing ? "❚❚" : "▶"}
+                  </button>
+                  <button className="ctrl" onClick={() => step(1)} disabled={idx < 0 || idx >= queue.current.length - 1} aria-label="Suivant">⏭</button>
+                </div>
+                <div className="progress-row">
+                  <span className="time">{fmtTime(elapsed)}</span>
+                  <input className="slider progress" type="range" min={0} max={pos.duration || 1} step={1000} value={Math.min(elapsed, pos.duration || 1)}
+                    disabled={!pos.duration} aria-label="Position dans le titre"
+                    style={{ "--pct": `${pos.duration ? (elapsed / pos.duration) * 100 : 0}%` } as React.CSSProperties}
+                    onChange={(e) => setScrub(Number(e.target.value))}
+                    onPointerUp={(e) => commitSeek(Number((e.target as HTMLInputElement).value))}
+                    onKeyUp={(e) => commitSeek(Number((e.target as HTMLInputElement).value))} />
+                  <span className="time">{fmtTime(pos.duration)}</span>
+                </div>
+              </div>
+              <div className="np-right">
+                <button className="ctrl" onClick={toggleMute} aria-label={shownVol === 0 ? "Remettre le son" : "Couper le son"}>
+                  {shownVol === 0 ? "🔇" : shownVol < 0.5 ? "🔉" : "🔊"}
                 </button>
-                <button className="ctrl" onClick={() => step(1)} disabled={idx < 0 || idx >= queue.current.length - 1} aria-label="Suivant">⏭</button>
-              </div>
-              <div className="progress-row">
-                <span className="time">{fmtTime(elapsed)}</span>
-                <div className="progress" onClick={seek}><div className="progress-fill" style={{ width: `${pct}%` }} /></div>
-                <span className="time">{fmtTime(pos.duration)}</span>
+                <input className="slider volume" type="range" min={0} max={1} step={0.01} value={shownVol} aria-label="Volume"
+                  style={{ "--pct": `${shownVol * 100}%` } as React.CSSProperties}
+                  onChange={(e) => changeVolume(Number(e.target.value))} />
+                <a className="track-open" style={{ opacity: 1 }} href={current.url} target="_blank" rel="noreferrer" title="Ouvrir dans Spotify">↗</a>
               </div>
             </div>
-            <div className="np-right">
-              <a className="track-open" style={{ opacity: 1 }} href={current.url} target="_blank" rel="noreferrer" title="Ouvrir dans Spotify">↗</a>
-            </div>
-          </div>
-        )}
-        <div className="player-inner embed" ref={embedHolder} style={{ display: mode === "embed" ? "block" : "none" }} />
-      </div>
+          )}
+          <div className="player-inner embed" ref={embedHolder} style={{ display: mode === "embed" ? "block" : "none" }} />
+        </div>
+      )}
     </PlayerContext.Provider>
   );
 }
