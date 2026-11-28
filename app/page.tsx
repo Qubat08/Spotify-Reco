@@ -51,7 +51,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
 
   return (
     <PlayerProvider>
-      <Nav user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
+      <Nav active="home" user={{ name: me.display_name, image: pickImage(me.images) ?? me.images?.[0]?.url ?? null }} />
       <main>
         <section className="hero">
           <span className="eyebrow">Ton espace</span>
@@ -145,7 +145,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
           </div>
         </section>
 
-        <p className="muted next-step">Bientôt : la boucle « j&apos;aime / j&apos;aime pas » avec des titres proposés par Last.fm.</p>
+        <section className="discover-cta">
+          <div>
+            <span className="eyebrow">Nouveau</span>
+            <h2>Prêt pour des découvertes ?</h2>
+            <p>Des titres d&apos;artistes que tu ne connais pas encore, choisis à partir de tes goûts. Tu dis si tu aimes, et ça s&apos;affine.</p>
+          </div>
+          <Link className="btn lg" href="/decouvrir">Découvrir →</Link>
+        </section>
       </main>
     </PlayerProvider>
   );

@@ -3,7 +3,7 @@ import { spotifyGet } from "./spotify";
 
 type Image = { url: string; width?: number | null };
 type Artist = { id: string; name: string; genres?: string[]; images?: Image[]; external_urls: { spotify: string } };
-type Track = {
+export type Track = {
   id: string;
   name: string;
   artists: { name: string }[];
@@ -28,7 +28,7 @@ export function pickImage(images?: Image[]): string | null {
   return (ok.length ? ok[ok.length - 1] : images[0]).url;
 }
 
-const fmt = (t: Track): TasteTrack => ({
+export const fmt = (t: Track): TasteTrack => ({
   id: t.id,
   name: t.name,
   artist: t.artists.map((a) => a.name).join(", "),
