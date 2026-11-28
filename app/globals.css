@@ -215,8 +215,40 @@ main.narrow { max-width: 760px; }
   transform: translateY(110%); transition: transform 0.3s ease;
 }
 .player-bar.open { transform: translateY(0); }
-.player-inner { max-width: 1120px; margin: 0 auto; height: 80px; }
+.player-inner { max-width: 1120px; margin: 0 auto; }
+.player-inner.embed { height: 80px; }
 .player-inner iframe { border-radius: 12px; display: block; }
+.player-inner.sdk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); align-items: center; gap: 20px; min-height: 64px; }
+.np { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.np .cover { width: 52px; height: 52px; }
+.np-right { display: flex; justify-content: flex-end; }
+.controls { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.buttons { display: flex; align-items: center; gap: 14px; }
+.ctrl {
+  width: 34px; height: 34px; border-radius: 50%; border: none; cursor: pointer; font: inherit; font-size: 0.85rem;
+  background: transparent; color: var(--muted); display: grid; place-items: center; transition: color 0.15s ease, transform 0.15s ease;
+}
+.ctrl:hover:not(:disabled) { color: var(--text); }
+.ctrl:disabled { opacity: 0.3; cursor: default; }
+.ctrl.main { width: 40px; height: 40px; background: var(--text); color: #000; font-size: 0.8rem; }
+.ctrl.main:hover { transform: scale(1.06); color: #000; }
+.progress-row { display: flex; align-items: center; gap: 10px; width: 100%; }
+.time { font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; text-align: center; }
+.progress { flex: 1; height: 4px; border-radius: 99px; background: rgba(255, 255, 255, 0.15); cursor: pointer; position: relative; }
+.progress:hover { height: 6px; }
+.progress-fill { height: 100%; border-radius: 99px; background: var(--text); }
+.progress:hover .progress-fill { background: var(--accent); }
+.player-notice {
+  max-width: 1120px; margin: 0 auto 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  font-size: 0.85rem; color: #ffd9a0; background: rgba(255, 170, 60, 0.10); border: 1px solid rgba(255, 170, 60, 0.25);
+  border-radius: 12px; padding: 6px 6px 6px 14px;
+}
+.player-notice span { flex: 1; }
+@media (max-width: 700px) {
+  .player-inner.sdk { grid-template-columns: 1fr auto; }
+  .player-inner.sdk .controls { grid-column: 1 / -1; grid-row: 2; }
+  .np-right { display: none; }
+}
 body:has(.player-bar.open) main { padding-bottom: 140px; }
 
 /* ---------- Formulaire ---------- */

@@ -132,14 +132,14 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
           <div className="card">
             <div className="section-head"><h2>Top titres</h2><span className="muted">Clique pour écouter</span></div>
             <div className="tracks">
-              {taste.topTracks.slice(0, 10).map((t, i) => <PlayableTrack key={t.id} t={t} rank={i + 1} />)}
+              {taste.topTracks.slice(0, 10).map((t, i) => <PlayableTrack key={t.id} t={t} list={taste.topTracks.slice(0, 10)} rank={i + 1} />)}
               {!taste.topTracks.length && <p className="empty">Rien pour l&apos;instant.</p>}
             </div>
           </div>
           <div className="card">
             <div className="section-head"><h2>Derniers likes</h2></div>
             <div className="tracks">
-              {taste.savedTracks.slice(0, 8).map((t) => <PlayableTrack key={t.id} t={t} />)}
+              {taste.savedTracks.slice(0, 8).map((t) => <PlayableTrack key={t.id} t={t} list={taste.savedTracks.slice(0, 8)} />)}
               {!taste.savedTracks.length && <p className="empty">Aucun titre liké.</p>}
             </div>
           </div>
