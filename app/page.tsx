@@ -5,6 +5,7 @@ import { readProfile } from "@/lib/profile";
 import { readTaste, pickImage } from "@/lib/taste";
 import { PlayableTrack } from "./player";
 import Nav from "./nav";
+import { appUri } from "@/lib/links";
 
 type Me = { display_name: string; images?: { url: string; width?: number | null }[] };
 
@@ -78,7 +79,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
                 <div>
                   <span className="eyebrow">Styles écoutés</span>
                   <div className="tags">
-                    {profile.styles.length ? profile.styles.map((s) => <span className="tag on" key={s}>{s}</span>) : <span className="muted">—</span>}
+                    {profile.styles.length ? profile.styles.map((s) => <Link className="tag on link" key={s} href={`/decouvrir?style=${encodeURIComponent(s)}`} title={`Découvrir : ${s}`}>{s}</Link>) : <span className="muted">—</span>}
                   </div>
                 </div>
                 {profile.bannedStyles.length > 0 && (
@@ -106,7 +107,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
         {taste.genres.length > 0 && (
           <section className="section">
             <div className="section-head"><h2>Tes genres dominants</h2></div>
-            <div className="tags">{taste.genres.map((g) => <span className="tag" key={g.name}>{g.name}</span>)}</div>
+            <div className="tags">{taste.genres.map((g) => <Link className="tag link" key={g.name} href={`/decouvrir?style=${encodeURIComponent(g.name)}`} title={`Découvrir : ${g.name}`}>{g.name}</Link>)}</div>
           </section>
         )}
 
@@ -118,7 +119,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
           {taste.topArtists.length ? (
             <div className="artist-grid">
               {taste.topArtists.slice(0, 12).map((a, i) => (
-                <a className="artist" key={a.url} href={a.url} target="_blank" rel="noreferrer">
+                <a className="artist" key={a.url} href={appUri(a.url)} title="Ouvrir dans l'application Spotify">
                   {a.image ? <img className="artist-img" src={a.image} alt="" /> : <div className="artist-img" />}
                   <div className="artist-name">{a.name}</div>
                   <div className="artist-rank">#{i + 1}</div>

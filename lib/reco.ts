@@ -5,7 +5,7 @@ import { readTaste, fmt, type Taste, type TasteTrack, type Track } from "./taste
 import { readProfile } from "./profile";
 import { readFeedback, updateFeedback, liked, norm, trackKey } from "./feedback";
 import { readLibrary, type Library } from "./library";
-import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks } from "./lastfm";
+import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar } from "./lastfm";
 
 export type Reco = TasteTrack & { why: string };
 
@@ -18,11 +18,19 @@ export const STYLE_TAGS: Record<string, string[]> = {
   "Country": ["country"], "Latino": ["latin", "reggaeton"],
 };
 
-type Kind = "track" | "artist" | "style";
+type Kind = "track" | "artist" | "style" | "near" | "gem";
 type Candidate = { name: string; artist: string; score: number; why: string; sameArtistOk: boolean; kind?: Kind };
 
 const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const firstArtist = (a: string) => a.split(",")[0].trim();
+
+// Style choisi (pastille ou texte libre) → tags Last.fm.
+export function styleTags(style: string): string[] {
+  const hit = Object.keys(STYLE_TAGS).find((k) => k.toLowerCase() === style.trim().toLowerCase());
+  return hit ? STYLE_TAGS[hit] : [style.trim().toLowerCase()];
+}
+const pick = <T,>(a: T[], n: number) => shuffle(a).slice(0, n);
+const rand = (min: number, max: number) => min + Math.floor(Math.random() * (max - min + 1));
 
 export async function resolveOnSpotify(c: Candidate, token: string): Promise<Reco | null> {
   const q = `track:${c.name} artist:${c.artist}`;
@@ -46,11 +54,72 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R
   return out;
 }
 
-export async function generate(token: string, count = 8, exclude: Set<string> = new Set(), tasteOverride?: Taste): Promise<Reco[]> {
+/* ---------- Mode « par style » : ce style, mais pour toi ---------- */
+function styleJobs(style: string, adventure: number, likes: ReturnType<typeof liked>, artistPool: string[]): Promise<Candidate[]>[] {
+  const tags = styleTags(style);
+  const tag = tags[0];
+  const matches = (artistTagList: string[]) => artistTagList.some((x) => tags.some((tg) => x === tg || x.includes(tg)));
+  // Plus on est aventureux, plus on va loin dans les classements Last.fm (titres et artistes moins connus).
+  const page = () => (adventure <= 2 ? 1 : adventure === 3 ? rand(1, 2) : rand(2, 5));
+  const label = `Style : ${style}`;
+  const jobs: Promise<Candidate[]>[] = [];
+
+  // 1. Tes artistes (surtout ceux aimés dans ce style) → artistes proches qui jouent ce style.
+  const likedHere = likes.filter((l) => l.style?.toLowerCase() === style.toLowerCase());
+  const seeds = [...new Set([...likedHere.map((l) => firstArtist(l.artist)), ...pick(artistPool, 4)])].slice(0, 5);
+  jobs.push((async () => {
+    const sims = (await Promise.all(seeds.map((a) => similarArtists(a, 25).then((l) => l.map((x) => ({ ...x, seed: a })))))).flat();
+    const zone = adventure <= 2 ? sims.filter((x) => x.match >= 0.3) : sims;
+    const cands = pick(zone, 18);
+    const withTags = await mapLimit(cands, 6, async (c) => ({ c, t: await artistTags(c.name) }));
+    const inStyle = withTags.filter(({ t }) => matches(t)).slice(0, 5);
+    const tops = await Promise.all(inStyle.map(({ c }) => artistTopTracks(c.name, 8).then((ts) => ({ c, ts }))));
+    return tops.flatMap(({ c, ts }) => pick(adventure >= 4 ? ts.slice(2) : ts, 2).map((t) => ({
+      name: t.name, artist: t.artist, sameArtistOk: false, kind: "near" as const,
+      score: 1 + c.match * 0.5 + Math.random() * 0.3,
+      why: `${label} · proche de ${c.seed}`,
+    })));
+  })());
+
+  // 2. Titres aimés dans ce style → titres similaires.
+  for (const l of pick(likedHere, 2)) {
+    jobs.push(similarTracks(firstArtist(l.artist), l.name, 30).then((list) => list.map((x) => ({
+      name: x.name, artist: x.artist, sameArtistOk: adventure <= 2, kind: "track" as const,
+      score: 0.8 + (x.match ?? 0) * 0.5 + Math.random() * 0.3,
+      why: `${label} · parce que tu as aimé « ${l.name} »`,
+    }))));
+  }
+
+  // 3. Classement des titres du style (+ un style voisin pour varier quand on est aventureux).
+  jobs.push((async () => {
+    const sim = adventure >= 3 ? pick((await tagSimilar(tag)).slice(0, 6), 1) : [];
+    const lists = await Promise.all([...new Set([tag, ...tags.slice(1, 2), ...sim])].map(async (tg) => ({ tg, ts: await tagTopTracks(tg, 50, page()) })));
+    return lists.flatMap(({ tg, ts }) => pick(ts, tags.includes(tg) ? 10 : 4).map((t) => ({
+      name: t.name, artist: t.artist, sameArtistOk: adventure <= 2, kind: "style" as const,
+      score: 0.6 + Math.random() * 0.4,
+      why: tags.includes(tg) ? label : `${label} · tendance ${tg}`,
+    })));
+  })());
+
+  // 4. Artistes du style moins connus (pépites) → un de leurs titres phares.
+  jobs.push((async () => {
+    const artists = await tagTopArtists(tag, 50, adventure <= 2 ? 1 : rand(2, adventure >= 4 ? 6 : 3));
+    const tops = await Promise.all(pick(artists, 4).map((a) => artistTopTracks(a, 5)));
+    return tops.flatMap((ts) => pick(ts, 1).map((t) => ({
+      name: t.name, artist: t.artist, sameArtistOk: false, kind: "gem" as const,
+      score: 0.6 + Math.random() * 0.4,
+      why: adventure >= 3 ? `${label} · pépite peu connue` : label,
+    })));
+  })());
+
+  return jobs;
+}
+
+export async function generate(token: string, count = 8, exclude: Set<string> = new Set(), tasteOverride?: Taste, style?: string, adventureOverride?: number): Promise<Reco[]> {
   const [taste, profile, fb] = await Promise.all([tasteOverride ?? readTaste(token), readProfile(), readFeedback()]);
   // Tous tes titres likés + la playlist Coups de cœur (pas seulement les 20 derniers likes).
   const lib = tasteOverride ? { ids: new Set<string>(), keys: new Set<string>() } : await readLibrary(token, fb.playlistId);
-  const adventure = profile?.adventure ?? 3;
+  const adventure = adventureOverride ?? profile?.adventure ?? 3;
   const closeness = (5 - adventure) / 4; // 1 = rester proche, 0 = très dépaysant
   const likes = liked(fb);
 
@@ -66,9 +135,11 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
     ...(profile?.artists ?? []).map(norm),
   ]);
   const dislikes = new Map<string, number>();
-  for (const a of fb.answers) if (!a.liked) { const k = norm(firstArtist(a.artist)); dislikes.set(k, (dislikes.get(k) ?? 0) + 1); }
+  for (const a of fb.answers) if (!a.liked && !a.removed) { const k = norm(firstArtist(a.artist)); dislikes.set(k, (dislikes.get(k) ?? 0) + 1); }
   const bannedArtists = new Set([...dislikes].filter(([, n]) => n >= 2).map(([k]) => k));
-  const bannedTags = (profile?.bannedStyles ?? []).flatMap((s) => STYLE_TAGS[s] ?? [s.toLowerCase()]);
+  // Un style banni reste possible si tu le choisis toi-même dans le mode « par style ».
+  const chosenTags = style ? styleTags(style) : [];
+  const bannedTags = (profile?.bannedStyles ?? []).flatMap((s) => STYLE_TAGS[s] ?? [s.toLowerCase()]).filter((t) => !chosenTags.includes(t));
 
   // ---- Graines ----
   const likedSeeds = shuffle(likes.slice(0, 15)).slice(0, 3);
@@ -78,6 +149,8 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
   const styleSeeds = shuffle(profile?.styles ?? []).slice(0, adventure >= 3 ? 2 : 1);
 
   const jobs: Promise<Candidate[]>[] = [];
+  if (style) jobs.push(...styleJobs(style, adventure, likes, artistPool));
+  else {
 
   // Titres similaires (le plus « proche »)
   for (const [t, weight, verb] of [
@@ -120,18 +193,21 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
       why: `Style : ${s}`,
     }))));
   }
+  } // fin du mode « Pour toi »
 
   // On mélange les sources (titres similaires / artistes proches / styles) pour varier les propositions,
   // dans une proportion qui dépend du goût de la découverte.
   const raw = (await Promise.all(jobs)).flat().sort((a, b) => b.score - a.score);
-  const byKind: Record<Kind, Candidate[]> = { track: [], artist: [], style: [] };
+  const byKind: Record<Kind, Candidate[]> = { track: [], artist: [], style: [], near: [], gem: [] };
   for (const c of raw) byKind[c.kind ?? "artist"].push(c);
-  const pattern: Kind[] = adventure <= 2 ? ["track", "track", "artist", "track", "style"]
+  const pattern: Kind[] = style
+    ? (adventure <= 2 ? ["near", "style", "track", "near", "style"] : adventure >= 4 ? ["gem", "near", "style", "gem", "track"] : ["near", "style", "gem", "track", "style"])
+    : adventure <= 2 ? ["track", "track", "artist", "track", "style"]
     : adventure >= 4 ? ["artist", "style", "artist", "track"] : ["track", "artist", "style", "artist", "track"];
   const all: Candidate[] = [];
   for (let i = 0; all.length < raw.length; i++) {
     const k = pattern[i % pattern.length];
-    const c = byKind[k].shift() ?? byKind.track.shift() ?? byKind.artist.shift() ?? byKind.style.shift();
+    const c = byKind[k].shift() ?? Object.values(byKind).find((l) => l.length)?.shift();
     if (c) all.push(c);
   }
 
@@ -168,18 +244,23 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
   return out;
 }
 
-/* ---------- File d'attente côté serveur : la prochaine découverte est toujours prête ---------- */
+/* ---------- Files d'attente côté serveur (une par mode / style) : la prochaine découverte est toujours prête ---------- */
 type Q = { items: Reco[]; filling: Promise<void> | null };
-const g = globalThis as unknown as { __recoQueue?: Q };
-// v2 : file vidée une fois pour écarter les titres préparés avant le filtrage de la bibliothèque.
-const g2 = g as unknown as { __recoQueueV?: number };
-if (g2.__recoQueueV !== 2) { g.__recoQueue = undefined; g2.__recoQueueV = 2; }
-const queue: Q = g.__recoQueue ?? (g.__recoQueue = { items: [], filling: null });
+const g = globalThis as unknown as { __recoQueues?: Map<string, Q> };
+const queues: Map<string, Q> = g.__recoQueues ?? (g.__recoQueues = new Map());
+const qKey = (style?: string) => (style ?? "").trim().toLowerCase();
+function getQueue(style?: string): Q {
+  const k = qKey(style);
+  let q = queues.get(k);
+  if (!q) { q = { items: [], filling: null }; queues.set(k, q); }
+  return q;
+}
 
-function fill(token: string): Promise<void> {
+function fill(token: string, style?: string): Promise<void> {
+  const queue = getQueue(style);
   if (!queue.filling) {
     const inQueue = new Set(queue.items.map((r) => trackKey(r.artist, r.name)));
-    queue.filling = generate(token, 8, inQueue)
+    queue.filling = generate(token, 8, inQueue, undefined, style || undefined)
       .then((recos) => { queue.items.push(...recos); })
       .catch((e) => { console.error("Découvertes :", e); })
       .finally(() => { queue.filling = null; });
@@ -193,11 +274,12 @@ function stillNew(r: Reco, lib: Library, answered: Set<string>, proposed: Set<st
   return !lib.ids.has(r.id) && !lib.keys.has(k) && !answered.has(r.id) && !proposed.has(k);
 }
 
-export async function nextReco(token: string): Promise<Reco | null> {
+export async function nextReco(token: string, style?: string): Promise<Reco | null> {
+  const queue = getQueue(style);
   let r: Reco | null = null;
   // Jusqu'à 4 tournées de génération (graines tirées au hasard à chaque fois) avant d'abandonner.
   for (let attempt = 0; attempt < 4 && !r; attempt++) {
-    if (!queue.items.length) await fill(token);
+    if (!queue.items.length) await fill(token, style);
     const fb = await readFeedback();
     const lib = await readLibrary(token, fb.playlistId);
     const answered = new Set(fb.answers.map((a) => a.id));
@@ -208,9 +290,9 @@ export async function nextReco(token: string): Promise<Reco | null> {
     }
   }
   if (r) await updateFeedback((f) => { f.proposed = [trackKey(r.artist, r.name), ...f.proposed].slice(0, 2000); });
-  if (queue.items.length < 4) void fill(token); // on prépare la suite en arrière-plan
+  if (queue.items.length < 4) void fill(token, style); // on prépare la suite en arrière-plan
   return r;
 }
 
-// Après un changement de réponses aux questions, on repart d'une file neuve.
-export function resetQueue() { queue.items = []; }
+// Après un changement de réponses aux questions, on repart de files neuves.
+export function resetQueue() { queues.clear(); }

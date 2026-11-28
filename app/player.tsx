@@ -10,6 +10,7 @@
 // sans cela on créait deux appareils, la musique jouait sur l'un et pause / avance agissaient sur l'autre.
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { TasteTrack } from "@/lib/taste";
+import { appUri } from "@/lib/links";
 
 /* ---------- Types minimaux des deux API Spotify ---------- */
 type SdkState = { paused: boolean; position: number; duration: number; track_window: { current_track: { id: string | null } } };
@@ -119,6 +120,10 @@ const NOTICES: Record<string, { text: string; reconnect?: boolean }> = {
   account: { text: "La lecture complète demande un compte Spotify Premium : lecture d'extraits de 30 s." },
   timeout: { text: "Le lecteur Spotify n'a pas pu démarrer : lecture d'extraits de 30 s." },
 };
+
+// Après un clic souris sur un bouton ou un curseur du lecteur, on lui retire le focus :
+// sinon les flèches du clavier restent « coincées » dessus (avance dans le titre au lieu de j'aime / j'aime pas).
+const releaseFocus = (e: React.PointerEvent) => { const el = e.target as HTMLElement; if (el.matches("button, input[type=range]")) setTimeout(() => el.blur(), 0); };
 
 export function PlayerProvider({ children, enabled = true }: { children: React.ReactNode; enabled?: boolean }) {
   const [mode, setMode] = useState<Mode>("loading");
@@ -255,7 +260,7 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
     <PlayerContext.Provider value={{ current, playing, play }}>
       {children}
       {enabled && (
-        <div className={`player-bar ${current || notice ? "open" : ""}`}>
+        <div className={`player-bar ${current || notice ? "open" : ""}`} onPointerUp={releaseFocus}>
           {notice && (
             <div className="player-notice">
               <span>{notice.text}</span>
@@ -298,7 +303,7 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
                 <input className="slider volume" type="range" min={0} max={1} step={0.01} value={shownVol} aria-label="Volume"
                   style={{ "--pct": `${shownVol * 100}%` } as React.CSSProperties}
                   onChange={(e) => changeVolume(Number(e.target.value))} />
-                <a className="track-open" style={{ opacity: 1 }} href={current.url} target="_blank" rel="noreferrer" title="Ouvrir dans Spotify">↗</a>
+                <a className="track-open" style={{ opacity: 1 }} href={appUri(current.url)} title="Ouvrir dans l'application Spotify">↗</a>
               </div>
             </div>
           )}
@@ -309,7 +314,7 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
   );
 }
 
-export function PlayableTrack({ t, list, rank }: { t: TasteTrack; list: TasteTrack[]; rank?: number }) {
+export function PlayableTrack({ t, list, rank, onRemove, onAdd }: { t: TasteTrack; list: TasteTrack[]; rank?: number; onRemove?: () => void; onAdd?: () => void }) {
   const { current, playing, play } = usePlayer();
   const isCurrent = current?.id === t.id;
   return (
@@ -329,8 +334,18 @@ export function PlayableTrack({ t, list, rank }: { t: TasteTrack; list: TasteTra
         <div className="track-name">{t.name}</div>
         <div className="track-artist">{t.artist}</div>
       </span>
-      <a className="track-open" href={t.url} target="_blank" rel="noreferrer" title="Ouvrir dans Spotify"
-        onClick={(e) => e.stopPropagation()}>↗</a>
+      <span className="track-actions">
+        {onAdd && (
+          <button className="track-open track-add" title="Ajouter à une playlist…" aria-label={`Ajouter ${t.name} à une playlist`}
+            onClick={(e) => { e.stopPropagation(); onAdd(); }}>＋</button>
+        )}
+        <a className="track-open" href={appUri(t.url)} title="Ouvrir dans l'application Spotify"
+          onClick={(e) => e.stopPropagation()}>↗</a>
+        {onRemove && (
+          <button className="track-open track-remove" title="Retirer des coups de cœur" aria-label={`Retirer ${t.name} des coups de cœur`}
+            onClick={(e) => { e.stopPropagation(); onRemove(); }}>✕</button>
+        )}
+      </span>
     </div>
   );
 }

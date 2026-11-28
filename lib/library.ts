@@ -4,7 +4,7 @@
 import { spotifyGet } from "./spotify";
 import { trackKey } from "./feedback";
 
-type T = { id: string | null; name: string; artists: { name: string }[] } | null;
+type T = { id: string | null; name: string; artists?: { name: string }[] } | null;
 type Page<I> = { items: I[]; next: string | null };
 export type Library = { ids: Set<string>; keys: Set<string> };
 
@@ -14,7 +14,7 @@ const g = globalThis as unknown as { __library?: { at: number; playlistId?: stri
 function add(lib: Library, t: T) {
   if (!t?.name) return;
   if (t.id) lib.ids.add(t.id);
-  lib.keys.add(trackKey(t.artists.map((a) => a.name).join(", "), t.name));
+  lib.keys.add(trackKey((t.artists ?? []).map((a) => a.name).join(", "), t.name)); // les épisodes de podcast n'ont pas d'artistes
 }
 
 async function savedTracks(token: string, lib: Library) {
@@ -26,7 +26,7 @@ async function savedTracks(token: string, lib: Library) {
   }
 }
 
-async function playlistTracks(token: string, playlistId: string, lib: Library) {
+export async function playlistTracks(token: string, playlistId: string, lib: Library) {
   // L'API Spotify a renommé /tracks en /items (et « track » en « item ») : on accepte les deux.
   for (const route of ["items", "tracks"]) {
     try {
@@ -53,6 +53,9 @@ export async function readLibrary(token: string, playlistId?: string): Promise<L
   g.__library = { at: Date.now(), playlistId, lib };
   return lib;
 }
+
+// Après un retrait de la playlist : on relira la bibliothèque à la prochaine demande.
+export function forgetLibrary() { g.__library = undefined; }
 
 // Après un like ou un ajout à la playlist, on complète le cache sans tout relire.
 export function rememberInLibrary(id: string, artist: string, name: string) {
