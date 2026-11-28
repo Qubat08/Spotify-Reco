@@ -2,7 +2,7 @@
 import { spotifyGet } from "./spotify";
 import { readFeedback, updateFeedback, liked, trackKey } from "./feedback";
 import { readLibrary, playlistTracks, rememberInLibrary, forgetLibrary, type Library } from "./library";
-import { api, addItems, createPlaylist } from "./playlist";
+import { api, addItems, createPlaylist, spotifyError } from "./playlist";
 
 export type Target = { id: string; name: string; image: string | null; count: number | null; kind: "liked" | "playlist" };
 export type AddTrack = { id: string; name: string; artist: string };
@@ -10,8 +10,8 @@ export type AddTrack = { id: string; name: string; artist: string };
 // Erreur Spotify « autorisation manquante » : il faut se reconnecter pour obtenir les nouveaux droits.
 export class ScopeError extends Error {}
 const check = async (res: Response, what: string) => {
-  if (res.status === 401 || res.status === 403) throw new ScopeError(`${what} : Spotify demande une nouvelle autorisation (${res.status}).`);
-  if (!res.ok) throw new Error(`${what} impossible (${res.status}) : ${await res.text()}`);
+  if (res.status === 401) throw new ScopeError(`${what} : Spotify demande une nouvelle autorisation (${res.status}).`);
+  if (!res.ok) throw await spotifyError(res, what);
 };
 
 type Pl = { id: string; name: string; collaborative: boolean; owner: { id: string }; images?: { url: string }[] | null;
@@ -77,7 +77,7 @@ export async function addToTarget(token: string, target: { id?: string; newName?
       for (const t of toAdd) rememberInLibrary(t.id, t.artist, t.name);
     } else {
       try { await addItems(token, id, toAdd.map((t) => `spotify:track:${t.id}`)); }
-      catch (e) { if (/\((401|403)\)/.test(String(e))) throw new ScopeError(String(e)); throw e; }
+      catch (e) { if (/\(401\)/.test(String(e))) throw new ScopeError(String(e)); throw e; }
       // La playlist « Spotify Reco – Coups de cœur » garde son suivi (pour pouvoir retirer un titre plus tard).
       if (id === fb.playlistId) {
         await updateFeedback((f) => { f.inPlaylist = [...new Set([...f.inPlaylist, ...toAdd.map((t) => t.id)])]; });

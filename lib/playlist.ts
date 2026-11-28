@@ -25,12 +25,26 @@ export async function createPlaylist(token: string, name = NAME): Promise<string
   return (await res.json()).id;
 }
 
+// Message clair à partir d'une réponse d'erreur Spotify (statut + raison donnée par Spotify).
+export async function spotifyError(res: Response, what: string): Promise<Error> {
+  const raw = await res.text().catch(() => "");
+  let reason = raw;
+  try { reason = JSON.parse(raw)?.error?.message ?? raw; } catch { /* texte brut */ }
+  const hint =
+    res.status === 401 ? "ta connexion Spotify a expiré, reconnecte-toi" :
+    res.status === 403 ? "Spotify refuse : cette playlist ne t'appartient pas, n'est pas modifiable, ou l'autorisation manque" :
+    res.status === 404 ? "playlist introuvable (supprimée ?)" :
+    res.status === 429 ? "trop de demandes à Spotify, réessaie dans une minute" :
+    res.status >= 500 ? "Spotify a un souci de son côté, réessaie plus tard" : "demande refusée par Spotify";
+  return new Error(`${what} impossible (${res.status}) : ${hint}.${reason ? ` [Spotify : ${reason.slice(0, 200)}]` : ""}`);
+}
+
 export async function addItems(token: string, playlistId: string, uris: string[]) {
   for (let i = 0; i < uris.length; i += 100) {
     const chunk = uris.slice(i, i + 100);
     let res = await api("POST", `/playlists/${playlistId}/items`, token, { uris: chunk });
     if (res.status === 404 || res.status === 405) res = await api("POST", `/playlists/${playlistId}/tracks`, token, { uris: chunk });
-    if (!res.ok) throw new Error(`Ajout à la playlist impossible (${res.status}) : ${await res.text()}`);
+    if (!res.ok) throw await spotifyError(res, "Ajout à la playlist");
   }
 }
 

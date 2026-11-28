@@ -11,6 +11,7 @@ export async function GET() {
   try {
     return NextResponse.json({ targets: await listTargets(token) });
   } catch (e) {
+    console.error("[playlists]", e instanceof Error ? e.message : e);
     return NextResponse.json({ error: String(e), reconnect: e instanceof ScopeError }, { status: 500 });
   }
 }

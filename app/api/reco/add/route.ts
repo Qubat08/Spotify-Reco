@@ -16,6 +16,8 @@ export async function POST(req: NextRequest) {
   try {
     return NextResponse.json(await addToTarget(token, { id: body.target, newName: body.newName }, tracks));
   } catch (e) {
-    return NextResponse.json({ error: String(e), reconnect: e instanceof ScopeError }, { status: 500 });
+    // Trace côté serveur (statut et raison Spotify, jamais le jeton) pour pouvoir diagnostiquer.
+    console.error(`[ajout] destination=${body.target ?? "(nouvelle)"} titres=${tracks?.length ?? "tous les coups de cœur"} :`, e instanceof Error ? e.stack ?? e.message : e);
+    return NextResponse.json({ error: e instanceof Error ? e.message.replace(/^Error: /, "") : String(e), reconnect: e instanceof ScopeError }, { status: 500 });
   }
 }

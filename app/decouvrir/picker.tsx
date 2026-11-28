@@ -40,16 +40,19 @@ export default function Picker({ tracks, title, onClose, onDone }: {
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
+  // Chargé une seule fois à l'ouverture (avant : rechargé en boucle à chaque affichage).
   useEffect(() => {
     fetch("/api/reco/targets").then((r) => r.json()).then((d) => {
       if (d.error) setError({ text: d.error, reconnect: d.reconnect }); else setTargets(d.targets);
     }).catch(() => setError({ text: "Impossible de charger tes playlists." }));
     searchRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeRef.current(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
 
   const shown = useMemo(() => {
     const n = q.trim().toLowerCase();

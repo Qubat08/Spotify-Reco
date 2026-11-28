@@ -4,7 +4,7 @@
 import { spotifyGet } from "./spotify";
 import { trackKey } from "./feedback";
 
-type T = { id: string | null; name: string; artists: { name: string }[] } | null;
+type T = { id: string | null; name: string; artists?: { name: string }[] } | null;
 type Page<I> = { items: I[]; next: string | null };
 export type Library = { ids: Set<string>; keys: Set<string> };
 
@@ -14,7 +14,7 @@ const g = globalThis as unknown as { __library?: { at: number; playlistId?: stri
 function add(lib: Library, t: T) {
   if (!t?.name) return;
   if (t.id) lib.ids.add(t.id);
-  lib.keys.add(trackKey(t.artists.map((a) => a.name).join(", "), t.name));
+  lib.keys.add(trackKey((t.artists ?? []).map((a) => a.name).join(", "), t.name)); // les épisodes de podcast n'ont pas d'artistes
 }
 
 async function savedTracks(token: string, lib: Library) {
