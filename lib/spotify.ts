@@ -50,3 +50,7 @@ export async function spotifyGet<T>(path: string, accessToken: string): Promise<
   if (!res.ok) throw new Error(`Spotify ${path} ${res.status}: ${await res.text()}`);
   return res.json();
 }
+
+// Adresse du site (dérivée de la Redirect URI) : évite que Next redirige vers "localhost",
+// ce qui perdrait les cookies posés sur 127.0.0.1.
+export const appUrl = (path: string) => new URL(path, env("SPOTIFY_REDIRECT_URI")).toString();

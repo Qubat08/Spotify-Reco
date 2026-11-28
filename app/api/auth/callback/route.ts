@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { exchangeCode } from "@/lib/spotify";
+import { appUrl, exchangeCode } from "@/lib/spotify";
 import { COOKIE_OPTS } from "@/lib/session";
 
 export async function GET(req: NextRequest) {
   const url = req.nextUrl;
-  const home = new URL("/", url.origin);
+  const home = new URL(appUrl("/"));
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
   if (!code || !state || state !== req.cookies.get("sp_state")?.value) {
