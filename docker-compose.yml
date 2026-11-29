@@ -1,0 +1,15 @@
+# Lancer : docker compose up -d --build   puis ouvrir http://127.0.0.1:3000
+services:
+  spotify-reco:
+    build: .
+    image: spotify-reco:latest
+    container_name: spotify-reco
+    # Clés Spotify / Last.fm lues au lancement, jamais copiées dans l'image
+    env_file: .env.local
+    # 127.0.0.1:3000 uniquement (pas exposé sur le réseau) ; Spotify n'accepte que cette adresse de retour
+    ports:
+      - "127.0.0.1:3000:3000"
+    # Tes données (profil, j'aime / j'aime pas, caches) restent dans le dossier data/ de ton PC
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

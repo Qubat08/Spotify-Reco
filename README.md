@@ -13,6 +13,17 @@ avec des recommandations fournies par Last.fm.
    - Dans l'appli Spotify, la Redirect URI doit être exactement `http://127.0.0.1:3000/api/auth/callback` (Spotify refuse `localhost`).
 4. Lance `npm run dev` puis ouvre **http://127.0.0.1:3000** (pas `localhost`, sinon les cookies de connexion ne suivent pas).
 
+## Lancer avec Docker (Docker Desktop)
+
+1. Installe [Docker Desktop](https://www.docker.com/products/docker-desktop/) et lance-le.
+2. Remplis `.env.local` comme ci-dessus (les clés ne sont jamais copiées dans l'image : elles sont lues au lancement).
+3. Dans ce dossier : `docker compose up -d --build`
+4. Ouvre **http://127.0.0.1:3000**. Le conteneur `spotify-reco` apparaît dans Docker Desktop (démarrer / arrêter / journal).
+
+- Tes données (profil, « j'aime / j'aime pas », caches) restent dans le dossier `data/` de ton PC.
+- Après une mise à jour du code : `git pull` puis `docker compose up -d --build`.
+- Le site ne doit pas tourner en même temps avec `npm run dev` (même port 3000).
+
 ## Feuille de route
 
 1. Mise en place et connexion Spotify ✅

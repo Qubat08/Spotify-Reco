@@ -1,0 +1,16 @@
+node_modules
+.next
+.git
+data
+.env*
+!.env.example
+*.log
+.site.*
+logs
+Spotify-Reco.cmd
+spotify-reco.ps1
+AGENTS.md
+Dockerfile
+docker-compose.yml
+.dockerignore
+tsconfig.tsbuildinfo
