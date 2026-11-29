@@ -67,14 +67,35 @@ export class RateLimitError extends Error {
   constructor(retryAfter: number) { super(`Spotify demande une pause de ${retryAfter} s (trop de requêtes).`); this.retryAfter = retryAfter; }
 }
 
-type Stats = { since: number; calls: Record<string, number>; limited: number };
+type Stats = { since: number; calls: Record<string, number>; limited: number; cacheHits: number; budgetWaits: number; times: number[] };
 // cooldownUntil : courte pause commune à tous les appels ; routes : longues pauses, propres à chaque type d'appel
 // (Spotify peut bloquer longtemps la recherche tout en laissant passer le reste).
 type Client = { inFlight: number; waiters: (() => void)[]; cooldownUntil: number; routes: Record<string, number>; cache: Map<string, { at: number; ttl: number; data: unknown }>; stats: Stats };
 const G = globalThis as unknown as { __sp?: Client };
-const fresh = (): Client => ({ inFlight: 0, waiters: [], cooldownUntil: 0, routes: {}, cache: new Map(), stats: { since: Date.now(), calls: {}, limited: 0 } });
+const newStats = (): Stats => ({ since: Date.now(), calls: {}, limited: 0, cacheHits: 0, budgetWaits: 0, times: [] });
+const fresh = (): Client => ({ inFlight: 0, waiters: [], cooldownUntil: 0, routes: {}, cache: new Map(), stats: newStats() });
 const sp: Client = G.__sp ?? (G.__sp = fresh());
 sp.routes ??= {}; // ancien objet gardé en mémoire par le rechargement à chaud
+if (!sp.stats.times) sp.stats = newStats();
+
+/* Budget anti-rafale : au plus 20 appels par 30 s glissantes, et 10 recherches par minute.
+ * Au-delà, on patiente (quelques secondes) au lieu d'envoyer : Spotify sanctionne les rafales. */
+const BUDGET = { windowMs: 30_000, max: 20, searchWindowMs: 60_000, searchMax: 10 };
+const G2 = globalThis as unknown as { __budget?: { all: number[]; search: number[] } };
+const budget = G2.__budget ?? (G2.__budget = { all: [], search: [] });
+async function takeBudget(isSearch: boolean, urgent: boolean) {
+  for (;;) {
+    const now = Date.now();
+    budget.all = budget.all.filter((t) => now - t < BUDGET.windowMs);
+    budget.search = budget.search.filter((t) => now - t < BUDGET.searchWindowMs);
+    const waitAll = urgent || budget.all.length < BUDGET.max ? 0 : budget.all[0] + BUDGET.windowMs - now;
+    const waitSearch = !isSearch || budget.search.length < BUDGET.searchMax ? 0 : budget.search[0] + BUDGET.searchWindowMs - now;
+    const wait = Math.max(waitAll, waitSearch);
+    if (wait <= 0) { budget.all.push(now); if (isSearch) budget.search.push(now); return; }
+    sp.stats.budgetWaits++;
+    await sleep(Math.min(wait + 50, 5000));
+  }
+}
 
 // La pause imposée par Spotify est gardée dans data/spotify-cooldown.json :
 // un redémarrage du site ne doit pas relancer les appels pendant la pause.
@@ -117,13 +138,21 @@ const routeName = (method: string, path: string) =>
   `${method} ${path.split("?")[0].replace(/\/[A-Za-z0-9]{22}(?=\/|$)/g, "/:id")}`;
 
 export function spotifyStats() {
-  return { ...sp.stats, total: Object.values(sp.stats.calls).reduce((a, b) => a + b, 0), cached: sp.cache.size,
+  const now = Date.now();
+  const total = Object.values(sp.stats.calls).reduce((a, b) => a + b, 0);
+  const minutes = Math.max(1, (now - sp.stats.since) / 60000);
+  const { times, ...rest } = sp.stats;
+  return { ...rest, total,
+    last30s: times.filter((t) => now - t < 30_000).length,
+    last5min: times.filter((t) => now - t < 300_000).length,
+    perMinute: Math.round((total / minutes) * 10) / 10,
+    cached: sp.cache.size,
     pauses: Object.fromEntries(Object.entries(sp.routes).filter(([, v]) => v > Date.now()).map(([k, v]) => [k, `${Math.ceil((v - Date.now()) / 1000)} s`])) };
 }
-export function resetSpotifyStats() { sp.stats = { since: Date.now(), calls: {}, limited: 0 }; }
+export function resetSpotifyStats() { sp.stats = newStats(); }
 export function clearSpotifyCache() { sp.cache.clear(); }
 
-export async function spotifyFetch(method: string, route: string, token: string, body?: unknown): Promise<Response> {
+export async function spotifyFetch(method: string, route: string, token: string, body?: unknown, opts: { urgent?: boolean } = {}): Promise<Response> {
   loadCooldown();
   const name = routeName(method, route);
   for (let attempt = 0; ; attempt++) {
@@ -135,10 +164,13 @@ export async function spotifyFetch(method: string, route: string, token: string,
       if (wait > 15000) throw new RateLimitError(Math.ceil(wait / 1000)); // trop long : on n'attend pas, on prévient
       await sleep(wait);
     }
+    await takeBudget(name === "GET /search", !!opts.urgent);
     await acquire();
     let res: Response;
     try {
       sp.stats.calls[name] = (sp.stats.calls[name] ?? 0) + 1;
+      sp.stats.times.push(Date.now());
+      if (sp.stats.times.length > 5000) sp.stats.times.splice(0, 1000);
       res = await fetch(`https://api.spotify.com/v1${route}`, {
         method,
         headers: { Authorization: `Bearer ${token}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
@@ -162,7 +194,7 @@ export async function spotifyFetch(method: string, route: string, token: string,
 export async function spotifyGet<T>(path: string, accessToken: string, ttl = 0): Promise<T> {
   if (ttl > 0) {
     const hit = sp.cache.get(path);
-    if (hit && Date.now() - hit.at < hit.ttl) return hit.data as T;
+    if (hit && Date.now() - hit.at < hit.ttl) { sp.stats.cacheHits++; return hit.data as T; }
   }
   const res = await spotifyFetch("GET", path, accessToken);
   if (!res.ok) throw new Error(`Spotify ${path} ${res.status}: ${await res.text()}`);

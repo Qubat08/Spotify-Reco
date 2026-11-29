@@ -1,5 +1,8 @@
 // Où ajouter tes coups de cœur : tes titres likés Spotify ou n'importe laquelle de tes playlists.
 import { spotifyGet, spotifyFetch } from "./spotify";
+import { readMe } from "./taste";
+import { readFileSync, promises as fsp } from "fs";
+import nodePath from "path";
 import { readFeedback, updateFeedback, liked, trackKey } from "./feedback";
 import { readLibrary, playlistTracks, rememberInLibrary, forgetLibrary, type Library } from "./library";
 import { api, addItems, createPlaylist, spotifyError } from "./playlist";
@@ -17,11 +20,19 @@ const check = async (res: Response, what: string) => {
 type Pl = { id: string; name: string; collaborative: boolean; owner: { id: string }; images?: { url: string }[] | null;
   tracks?: { total: number }; items?: { total: number } };
 
+// Liste de tes playlists gardée 1 h sur ton PC (data/playlists-cache.json) ; relue après création d'une playlist.
+const TARGETS_FILE = nodePath.join(process.cwd(), "data", "playlists-cache.json");
 const g = globalThis as unknown as { __targets?: { at: number; list: Target[] } };
+function cachedTargets() {
+  if (!g.__targets) { try { g.__targets = JSON.parse(readFileSync(TARGETS_FILE, "utf-8")); } catch { /* aucun */ } }
+  return g.__targets;
+}
 
-export async function listTargets(token: string): Promise<Target[]> {
-  if (g.__targets && Date.now() - g.__targets.at < 5 * 60 * 1000) return g.__targets.list; // 5 min
-  const me = await spotifyGet<{ id: string }>("/me", token, 60 * 60 * 1000);
+export async function listTargets(token: string, force = false): Promise<Target[]> {
+  const c = cachedTargets();
+  if (c && !force && Date.now() - c.at < 60 * 60 * 1000) return c.list;
+  let me = await readMe(token);
+  if (!me.id) me = await readMe(token, true); // ancienne copie sans identifiant
   const out: Target[] = [{ id: "liked", name: "Titres likés", image: null, count: null, kind: "liked" }];
   for (let offset = 0; offset < 500; offset += 50) {
     const res = await spotifyFetch("GET", `/me/playlists?limit=50&offset=${offset}`, token);
@@ -35,10 +46,11 @@ export async function listTargets(token: string): Promise<Target[]> {
     if (!page.next) break;
   }
   g.__targets = { at: Date.now(), list: out };
+  fsp.writeFile(TARGETS_FILE, JSON.stringify(g.__targets), "utf-8").catch(() => {});
   return out;
 }
 
-export function forgetTargets() { g.__targets = undefined; }
+export function forgetTargets() { if (g.__targets) g.__targets.at = 0; }
 
 async function saveToLibrary(token: string, ids: string[]) {
   for (let i = 0; i < ids.length; i += 40) {
@@ -60,7 +72,7 @@ export async function addToTarget(token: string, target: { id?: string; newName?
   let name = "";
   if (target.newName) {
     name = target.newName.trim().slice(0, 100);
-    try { id = await createPlaylist(token, name); }
+    try { id = await createPlaylist(token, name); forgetTargets(); }
     catch (e) { if (/\((401|403)\)/.test(String(e))) throw new ScopeError(String(e)); throw e; }
   }
   if (!id) throw new Error("Aucune destination choisie.");
@@ -94,7 +106,11 @@ export async function addToTarget(token: string, target: { id?: string; newName?
 
   if (!name) {
     if (id === "liked") name = "Titres likés";
-    else { try { name = (await spotifyGet<{ name: string }>(`/playlists/${id}?fields=name`, token)).name; } catch { name = "ta playlist"; } }
+    else {
+      // Nom tiré de la liste de playlists en cache (aucun appel) ; sinon une seule lecture.
+      name = cachedTargets()?.list.find((t) => t.id === id)?.name ?? "";
+      if (!name) { try { name = (await spotifyGet<{ name: string }>(`/playlists/${id}?fields=name`, token)).name; } catch { name = "ta playlist"; } }
+    }
   }
   return {
     added: toAdd.length, skipped: list.length - toAdd.length, target: { id, name },

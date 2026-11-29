@@ -53,6 +53,9 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
 
   // Spotify demande une pause (trop de requêtes) : compte à rebours puis nouvel essai automatique.
   const [pause, setPause] = useState<number | null>(null);
+  // Chargement long (le serveur respecte le budget d'appels Spotify) : message adapté.
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { if (!loading) { setSlow(false); return; } const t = setTimeout(() => setSlow(true), 3000); return () => clearTimeout(t); }, [loading]);
   const [longPause, setLongPause] = useState<number>(pausedUntil > Date.now() ? pausedUntil : 0); // heure de fin
   const retryRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const loadRef = useRef<(s: string | null) => void>(() => {});
@@ -269,7 +272,7 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
       </section>
 
       <section className="discover-stage">
-        {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">Je cherche des titres {style ? `« ${style} » ` : ""}pour toi sur Last.fm…</p></div>}
+        {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">{slow ? "Je ménage Spotify, encore un instant…" : `Je cherche des titres ${style ? `« ${style} » ` : ""}pour toi sur Last.fm…`}</p></div>}
         {longPause > 0 && (
           <div className="card pause-card">
             <h2>Spotify a mis le site en pause ☕</h2>

@@ -1,30 +1,88 @@
 // Tout ce que tu as déjà dans Spotify et qu'on ne doit jamais te proposer :
 // tous tes titres likés et le contenu de la playlist « Spotify Reco – Coups de cœur ».
-// Gardée en mémoire 2 h (la relire coûte 1 appel Spotify par tranche de 50 titres likés) ;
-// entre-temps, les titres likés récemment sont vérifiés à part (voir notInLibrary).
-import { spotifyGet, spotifyFetch, RateLimitError } from "./spotify";
+//
+// Économie d'appels Spotify :
+//  - tout est gardé sur ton PC (data/library-cache.json) et survit aux redémarrages ;
+//  - mise à jour partielle : on relit tes likes du plus récent au plus ancien et on s'arrête
+//    au premier titre déjà connu → en général 1 seul appel, au plus toutes les 10 min ;
+//  - relecture complète au plus une fois par jour (pour voir les titres que tu as « unlikés »).
+import { readFileSync, promises as fs } from "fs";
+import path from "path";
+import { spotifyGet } from "./spotify";
 import { trackKey } from "./feedback";
+import { fmt, type TasteTrack, type Track } from "./taste";
 
 type T = { id: string | null; name: string; artists?: { name: string }[] } | null;
 type Page<I> = { items: I[]; next: string | null };
 export type Library = { ids: Set<string>; keys: Set<string> };
 
-const TTL = 2 * 60 * 60 * 1000;
-const g = globalThis as unknown as { __library?: { at: number; playlistId?: string; lib: Library } };
+const FILE = path.join(process.cwd(), "data", "library-cache.json");
+const SYNC_EVERY = 10 * 60 * 1000;          // mise à jour partielle
+const FULL_EVERY = 24 * 60 * 60 * 1000;     // relecture complète
+const PLAYLIST_EVERY = 24 * 60 * 60 * 1000; // contenu de la playlist Spotify Reco (complété à chaque ajout)
 
-function add(lib: Library, t: T) {
-  if (!t?.name) return;
-  if (t.id) lib.ids.add(t.id);
-  lib.keys.add(trackKey((t.artists ?? []).map((a) => a.name).join(", "), t.name)); // les épisodes de podcast n'ont pas d'artistes
+type Store = {
+  likedIds: string[];           // du plus récent au plus ancien
+  likedKeys: string[];
+  recent: TasteTrack[];         // 20 derniers likes (affichés sur l'accueil)
+  syncedAt: number; fullAt: number;
+  playlist?: { id: string; ids: string[]; keys: string[]; at: number };
+};
+type Mem = { store: Store; lib: Library; saving?: NodeJS.Timeout; syncing?: Promise<void> };
+const g = globalThis as unknown as { __lib2?: Mem };
+
+function mem(): Mem {
+  if (g.__lib2) return g.__lib2;
+  let store: Store = { likedIds: [], likedKeys: [], recent: [], syncedAt: 0, fullAt: 0 };
+  try { store = { ...store, ...JSON.parse(readFileSync(FILE, "utf-8")) }; } catch { /* première fois */ }
+  return (g.__lib2 = { store, lib: buildLib(store) });
 }
 
-async function savedTracks(token: string, lib: Library) {
-  // 50 titres par page, jusqu'à 5 000 titres likés.
+function buildLib(s: Store): Library {
+  return {
+    ids: new Set([...s.likedIds, ...(s.playlist?.ids ?? [])]),
+    keys: new Set([...s.likedKeys, ...(s.playlist?.keys ?? [])]),
+  };
+}
+
+function save() {
+  const m = mem();
+  if (m.saving) return;
+  m.saving = setTimeout(async () => {
+    m.saving = undefined;
+    try {
+      await fs.mkdir(path.dirname(FILE), { recursive: true });
+      await fs.writeFile(FILE, JSON.stringify(m.store), "utf-8");
+    } catch (e) { console.error("Cache bibliothèque :", e); }
+  }, 2000);
+}
+
+const keyOf = (t: { name: string; artists?: { name: string }[] }) => trackKey((t.artists ?? []).map((a) => a.name).join(", "), t.name);
+
+// Lit tes likes du plus récent au plus ancien ; s'arrête au premier titre déjà connu (sauf relecture complète).
+async function syncLiked(token: string, full: boolean) {
+  const m = mem(); const s = m.store;
+  const known = new Set(s.likedIds);
+  const newIds: string[] = []; const newKeys: string[] = []; const recent: TasteTrack[] = [];
   for (let offset = 0; offset < 5000; offset += 50) {
-    const p = await spotifyGet<Page<{ track: T }>>(`/me/tracks?limit=50&offset=${offset}`, token);
-    for (const i of p.items) add(lib, i.track);
-    if (!p.next) break;
+    const p = await spotifyGet<Page<{ track: Track | null }>>(`/me/tracks?limit=50&offset=${offset}`, token);
+    let reachedKnown = false;
+    for (const i of p.items) {
+      const t = i.track;
+      if (!t?.name) continue;
+      if (recent.length < 20) recent.push(fmt(t));
+      if (!full && t.id && known.has(t.id)) { reachedKnown = true; break; }
+      if (t.id) newIds.push(t.id);
+      newKeys.push(keyOf(t));
+    }
+    if (!p.next || (reachedKnown && recent.length >= 20)) break;
   }
+  if (full) { s.likedIds = newIds; s.likedKeys = newKeys; s.fullAt = Date.now(); }
+  else { s.likedIds = [...newIds, ...s.likedIds]; s.likedKeys = [...newKeys, ...s.likedKeys]; }
+  if (recent.length) s.recent = recent;
+  s.syncedAt = Date.now();
+  m.lib = buildLib(s);
+  save();
 }
 
 export async function playlistTracks(token: string, playlistId: string, lib: Library) {
@@ -33,52 +91,66 @@ export async function playlistTracks(token: string, playlistId: string, lib: Lib
     try {
       for (let offset = 0; offset < 5000; offset += 100) {
         const p = await spotifyGet<Page<{ item?: T; track?: T }>>(`/playlists/${playlistId}/${route}?limit=100&offset=${offset}`, token);
-        for (const i of p.items) add(lib, i.item ?? i.track ?? null);
+        for (const i of p.items) {
+          const t = i.item ?? i.track ?? null;
+          if (!t?.name) continue; // élément vide (fichier local supprimé…)
+          if (t.id) lib.ids.add(t.id);
+          lib.keys.add(keyOf(t)); // les épisodes de podcast n'ont pas d'artistes : géré par keyOf
+        }
         if (!p.next) break;
       }
       return;
-    } catch {
+    } catch (e) {
+      if ((e as Error)?.name === "RateLimitError" || (e as { retryAfter?: number })?.retryAfter) throw e;
       // route indisponible ou playlist supprimée : on essaie l'autre, sinon on ignore
     }
   }
 }
 
-export async function readLibrary(token: string, playlistId?: string): Promise<Library> {
-  const c = g.__library;
-  if (c && Date.now() - c.at < TTL && c.playlistId === playlistId) return c.lib;
-  const lib: Library = { ids: new Set(), keys: new Set() };
-  await Promise.all([
-    savedTracks(token, lib).catch((e) => console.error("Titres likés :", e)),
-    playlistId ? playlistTracks(token, playlistId, lib) : Promise.resolve(),
-  ]);
-  g.__library = { at: Date.now(), playlistId, lib };
-  return lib;
+async function syncPlaylist(token: string, playlistId: string) {
+  const m = mem();
+  const tmp: Library = { ids: new Set(), keys: new Set() };
+  await playlistTracks(token, playlistId, tmp);
+  m.store.playlist = { id: playlistId, ids: [...tmp.ids], keys: [...tmp.keys], at: Date.now() };
+  m.lib = buildLib(m.store);
+  save();
 }
+
+export async function readLibrary(token: string, playlistId?: string): Promise<Library> {
+  const m = mem(); const s = m.store;
+  const now = Date.now();
+  const needFull = now - s.fullAt > FULL_EVERY;
+  const needSync = now - s.syncedAt > SYNC_EVERY;
+  const needPl = !!playlistId && (s.playlist?.id !== playlistId || now - s.playlist.at > PLAYLIST_EVERY);
+  if ((needFull || needSync || needPl) && !m.syncing) {
+    m.syncing = Promise.all([
+      needFull || needSync ? syncLiked(token, needFull).catch((e) => { console.error("Titres likés :", e instanceof Error ? e.message : e); if (!s.syncedAt) throw e; }) : null,
+      needPl ? syncPlaylist(token, playlistId!).catch((e) => console.error("Playlist :", e instanceof Error ? e.message : e)) : null,
+    ]).then(() => {}).finally(() => { m.syncing = undefined; });
+  }
+  // Première fois : on attend la lecture. Ensuite : on sert le cache tout de suite si la mise à jour traîne.
+  if (m.syncing && (!s.syncedAt || needPl)) await m.syncing.catch(() => {});
+  else if (m.syncing) await Promise.race([m.syncing.catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+  return m.lib;
+}
+
+// Tes 20 derniers likes, tirés du cache (aucun appel s'il est frais).
+export async function recentLikes(token: string): Promise<TasteTrack[]> {
+  await readLibrary(token);
+  return mem().store.recent;
+}
+
+// Force une mise à jour au prochain accès (bouton « Actualiser »).
+export function staleLibrary() { const s = mem().store; s.syncedAt = 0; if (s.playlist) s.playlist.at = 0; }
 
 // Après un retrait de la playlist : le titre reste connu (il ne sera pas reproposé), rien à relire.
 export function forgetLibrary() { /* volontairement vide : éviter de tout relire (économie d'appels) */ }
 
-// Vérifie en un seul appel (50 titres max) lesquels sont déjà dans tes titres likés Spotify.
-export async function notInLibrary(token: string, ids: string[]): Promise<Set<string>> {
-  const keep = new Set(ids);
-  if (!ids.length) return keep;
-  try {
-    const chunk = ids.slice(0, 50);
-    let res = await spotifyFetch("GET", `/me/library/contains?uris=${encodeURIComponent(chunk.map((id) => `spotify:track:${id}`).join(","))}`, token);
-    if (res.status === 404 || res.status === 405 || res.status === 400) res = await spotifyFetch("GET", `/me/tracks/contains?ids=${chunk.join(",")}`, token);
-    if (!res.ok) return keep;
-    const flags = (await res.json()) as boolean[];
-    chunk.forEach((id, i) => { if (flags[i]) keep.delete(id); });
-  } catch (e) {
-    if (e instanceof RateLimitError) throw e;
-  }
-  return keep;
-}
-
-// Après un like ou un ajout à la playlist, on complète le cache sans tout relire.
+// Après un like ou un ajout à la playlist, on complète le cache sans rien relire.
 export function rememberInLibrary(id: string, artist: string, name: string) {
-  const c = g.__library;
-  if (!c) return;
-  c.lib.ids.add(id);
-  c.lib.keys.add(trackKey(artist, name));
+  const m = mem();
+  const k = trackKey(artist, name);
+  if (!m.store.likedIds.includes(id)) { m.store.likedIds.unshift(id); m.store.likedKeys.unshift(k); }
+  m.lib.ids.add(id); m.lib.keys.add(k);
+  save();
 }

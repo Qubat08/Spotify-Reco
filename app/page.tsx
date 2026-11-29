@@ -84,6 +84,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ e
           <span className="eyebrow">Ton espace</span>
           <h1>Salut <span className="gradient-text">{firstName}</span> 👋</h1>
           <p>Voici ce que Spotify sait de tes goûts. C&apos;est la base de tes futures découvertes.</p>
+          {/* Goûts et profil gardés jusqu'à 24 h pour économiser les appels Spotify : ce bouton force une relecture. */}
+          <form action="/api/refresh" method="post" style={{ marginTop: 14 }}>
+            <button className="btn ghost" title="Relire tout de suite tes tops, tes likes et tes playlists sur Spotify">↻ Actualiser depuis Spotify</button>
+          </form>
         </section>
 
         <section className="section">

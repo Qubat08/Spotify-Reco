@@ -2,10 +2,11 @@
 // Aucune donnée personnelle ni jeton : seulement des noms de routes et des nombres.
 import { NextRequest, NextResponse } from "next/server";
 import { spotifyStats, resetSpotifyStats } from "@/lib/spotify";
+import { searchCacheStats } from "@/lib/searchCache";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   if (req.nextUrl.searchParams.get("reset")) resetSpotifyStats();
-  return NextResponse.json(spotifyStats());
+  return NextResponse.json({ ...spotifyStats(), searchCache: searchCacheStats() });
 }
