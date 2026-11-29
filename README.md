@@ -12,10 +12,13 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 ![Docker](https://img.shields.io/badge/Docker-Desktop-2496ed?logo=docker&logoColor=white)
 ![Spotify](https://img.shields.io/badge/Spotify-Web%20API-1ed760?logo=spotify&logoColor=white)
 ![Last.fm](https://img.shields.io/badge/Last.fm-API-d51007?logo=lastdotfm&logoColor=white)
+![Réalisé par IA](https://img.shields.io/badge/R%C3%A9alis%C3%A9%20par-IA%20(Claude)-d97757?logo=anthropic&logoColor=white)
 
 <img src="docs/screenshots/decouvrir.jpg" alt="Page Découvrir" width="760">
 
 <sub>Captures réalisées avec des données fictives (artistes et titres inventés).</sub>
+
+> 🤖 **Ce projet a été entièrement réalisé par une IA** ([Claude](https://claude.ai), via Claude Code), à partir des demandes de son propriétaire. [En savoir plus](#-réalisé-par-ia)
 
 </div>
 
@@ -32,6 +35,7 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 - [Quota Spotify](#-quota-spotify)
 - [Développement](#-développement)
 - [Structure du projet](#-structure-du-projet)
+- [Réalisé par IA](#-réalisé-par-ia)
 
 ## ✨ Fonctionnalités
 
@@ -205,6 +209,19 @@ lib/
 data/                     Tes données (non versionné)
 docs/screenshots/         Captures du README
 ```
+
+## 🤖 Réalisé par IA
+
+Ce projet a été entièrement réalisé par une IA, **Claude** (Anthropic), via Claude Code. Aucune ligne de code n'a été écrite à la main.
+
+L'IA s'est chargée de tout :
+- la conception et le choix de la technique ;
+- le code, le design et le lecteur intégré ;
+- les tests sur le PC, les corrections et l'optimisation des appels Spotify ;
+- l'image Docker ;
+- les pull requests, ce README et ses captures.
+
+Le rôle humain a été de décrire les besoins, de créer les applis Spotify et Last.fm, de tester le site et de valider chaque étape.
 
 ## 🗺️ Feuille de route
 
