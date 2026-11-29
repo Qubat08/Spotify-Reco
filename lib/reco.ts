@@ -1,11 +1,11 @@
 // Moteur de découvertes : part de tes goûts (Spotify + questions + j'aime/j'aime pas),
 // demande à Last.fm des titres proches, filtre, puis retrouve chaque titre sur Spotify.
 import { spotifyGet, RateLimitError } from "./spotify";
-import { cachedSearch, storeSearch } from "./searchCache";
+import { cachedSearch, storeSearch, countSearch } from "./searchCache";
 import { readTaste, fmt, type Taste, type TasteTrack, type Track } from "./taste";
 import { readProfile } from "./profile";
 import { readFeedback, updateFeedback, liked, norm, trackKey } from "./feedback";
-import { readLibrary, notInLibrary, type Library } from "./library";
+import { readLibrary, type Library } from "./library";
 import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar } from "./lastfm";
 
 export type Reco = TasteTrack & { why: string };
@@ -33,11 +33,10 @@ export function styleTags(style: string): string[] {
 const pick = <T,>(a: T[], n: number) => shuffle(a).slice(0, n);
 const rand = (min: number, max: number) => min + Math.floor(Math.random() * (max - min + 1));
 
-let searchPaused: RateLimitError | null = null;
-
 export async function resolveOnSpotify(c: Candidate, token: string): Promise<Reco | null> {
   // Déjà cherché ? (résultat gardé sur disque, y compris « introuvable ») : aucun appel Spotify.
   const known = cachedSearch(c.artist, c.name);
+  countSearch(known !== undefined);
   if (known !== undefined) return known ? { ...known, why: c.why } : null;
   const q = `track:${c.name} artist:${c.artist}`;
   try {
@@ -50,10 +49,13 @@ export async function resolveOnSpotify(c: Candidate, token: string): Promise<Rec
     storeSearch(c.artist, c.name, track);
     return track ? { ...track, why: c.why } : null;
   } catch (e) {
-    if (e instanceof RateLimitError) searchPaused = e; // recherche en pause : on continue avec les titres déjà connus
+    if (e instanceof RateLimitError) throw e; // recherche en pause : la file se rabat sur les titres déjà connus
     return null;
   }
 }
+
+// Titre déjà cherché auparavant (résultat gardé sur disque) : le proposer ne coûte aucun appel Spotify.
+const isCached = (c: Candidate) => cachedSearch(c.artist, c.name) !== undefined;
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
   const out: R[] = []; let i = 0;
@@ -124,7 +126,9 @@ function styleJobs(style: string, adventure: number, likes: ReturnType<typeof li
   return jobs;
 }
 
-export async function generate(token: string, count = 8, exclude: Set<string> = new Set(), tasteOverride?: Taste, style?: string, adventureOverride?: number): Promise<Reco[]> {
+// Candidats Last.fm déjà filtrés (déjà likés, déjà proposés, artistes rejetés, styles bannis…) :
+// aucune recherche Spotify ici, elle se fait plus tard, un titre à la fois (voir la file plus bas).
+export async function candidates(token: string, count = 8, exclude: Set<string> = new Set(), tasteOverride?: Taste, style?: string, adventureOverride?: number): Promise<{ list: Candidate[]; knownIds: Set<string>; known: Set<string> }> {
   const [taste, profile, fb] = await Promise.all([tasteOverride ?? readTaste(token), readProfile(), readFeedback()]);
   // Tous tes titres likés + la playlist Coups de cœur (pas seulement les 20 derniers likes).
   const lib = tasteOverride ? { ids: new Set<string>(), keys: new Set<string>() } : await readLibrary(token, fb.playlistId);
@@ -239,80 +243,114 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
     allowed = filtered.filter((_, i) => !tags[i].some((t) => bannedTags.some((b) => t === b || t.includes(b))));
   }
 
-  // ---- Correspondance Spotify ----
+  return { list: allowed, knownIds, known };
+}
+
+// Version « tout de suite » (utilisée pour les essais) : candidats puis recherche Spotify jusqu'à `count` titres.
+export async function generate(token: string, count = 8, exclude: Set<string> = new Set(), tasteOverride?: Taste, style?: string, adventureOverride?: number): Promise<Reco[]> {
+  const { list, knownIds, known } = await candidates(token, count, exclude, tasteOverride, style, adventureOverride);
   const out: Reco[] = [];
-  for (let i = 0; i < allowed.length && out.length < count; i += 4) {
-    const batch = await mapLimit(allowed.slice(i, i + 4), 3, (c) => resolveOnSpotify(c, token));
-    // 2e contrôle sur le titre trouvé dans Spotify (son id et son vrai nom) : déjà liké ou dans la playlist → écarté.
-    for (const r of batch) {
-      if (!r || out.length >= count || out.some((o) => o.id === r.id)) continue;
-      if (knownIds.has(r.id) || known.has(trackKey(r.artist, r.name))) continue;
-      out.push(r);
-    }
-  }
-  // Recherche Spotify en pause et rien trouvé dans les recherches déjà faites : on prévient.
-  if (!out.length && searchPaused) { const e = searchPaused; searchPaused = null; throw e; }
-  searchPaused = null;
-  // Titres likés dans Spotify depuis la dernière lecture de ta bibliothèque : un seul appel pour tout le lot.
-  if (!tasteOverride && out.length) {
-    const fresh = await notInLibrary(token, out.map((r) => r.id));
-    return out.filter((r) => fresh.has(r.id));
+  for (const c of list) {
+    if (out.length >= count) break;
+    const r = await resolveOnSpotify(c, token).catch(() => null);
+    if (r && !knownIds.has(r.id) && !known.has(trackKey(r.artist, r.name)) && !out.some((o) => o.id === r.id)) out.push(r);
   }
   return out;
 }
 
-/* ---------- Files d'attente côté serveur (une par mode / style) : la prochaine découverte est toujours prête ---------- */
-type Q = { items: Reco[]; filling: Promise<void> | null; error?: unknown };
-const g = globalThis as unknown as { __recoQueues?: Map<string, Q> };
-const queues: Map<string, Q> = g.__recoQueues ?? (g.__recoQueues = new Map());
+/* ---------- Files d'attente côté serveur (une par mode / style) ----------
+ * La file garde des candidats Last.fm NON recherchés sur Spotify. On ne cherche que le titre
+ * à afficher, plus un seul d'avance, en commençant par ceux déjà connus du cache (0 appel). */
+type Q = { cands: Candidate[]; ready: Reco[]; filling: Promise<void> | null; resolving: Promise<void> | null };
+const g = globalThis as unknown as { __recoQueues2?: Map<string, Q> };
+const queues: Map<string, Q> = g.__recoQueues2 ?? (g.__recoQueues2 = new Map());
 const qKey = (style?: string) => (style ?? "").trim().toLowerCase();
 function getQueue(style?: string): Q {
   const k = qKey(style);
   let q = queues.get(k);
-  if (!q) { q = { items: [], filling: null }; queues.set(k, q); }
+  if (!q) { q = { cands: [], ready: [], filling: null, resolving: null }; queues.set(k, q); }
   return q;
 }
 
-function fill(token: string, style?: string): Promise<void> {
+// Ajoute des candidats (Last.fm seulement, gratuit côté Spotify hors goûts/bibliothèque en cache).
+function fillCandidates(token: string, style?: string): Promise<void> {
   const queue = getQueue(style);
   if (!queue.filling) {
-    const inQueue = new Set(queue.items.map((r) => trackKey(r.artist, r.name)));
-    queue.filling = generate(token, 6, inQueue, undefined, style || undefined)
-      .then((recos) => { queue.items.push(...recos); })
-      .catch((e) => { queue.error = e; console.error("Découvertes :", e instanceof Error ? e.message : e); })
+    const inQueue = new Set([...queue.cands, ...queue.ready].map((c) => trackKey(c.artist, c.name)));
+    queue.filling = candidates(token, 10, inQueue, undefined, style || undefined)
+      .then(({ list }) => { queue.cands.push(...list); })
+      .catch((e) => { console.error("Découvertes :", e instanceof Error ? e.message : e); if (e instanceof RateLimitError) throw e; })
       .finally(() => { queue.filling = null; });
   }
   return queue.filling;
 }
 
-// Un titre de la file est-il toujours nouveau ? (tu as pu le liker dans Spotify entre-temps)
+// Un titre est-il toujours nouveau ? (tu as pu le liker dans Spotify entre-temps)
 function stillNew(r: Reco, lib: Library, answered: Set<string>, proposed: Set<string>) {
   const k = trackKey(r.artist, r.name);
   return !lib.ids.has(r.id) && !lib.keys.has(k) && !answered.has(r.id) && !proposed.has(k);
 }
 
+const MAX_SEARCHES_PER_CARD = 6; // au-delà, on s'arrête (beaucoup d'introuvables) plutôt que d'enchaîner les recherches
+
+// Trouve le prochain titre affichable : candidats en cache d'abord, puis une recherche Spotify à la fois.
+async function resolveOne(token: string, style?: string): Promise<Reco | null> {
+  const queue = getQueue(style);
+  const fb = await readFeedback();
+  const lib = await readLibrary(token, fb.playlistId);
+  const answered = new Set(fb.answers.map((a) => a.id));
+  const proposed = new Set([...fb.proposed, ...queue.ready.map((r) => trackKey(r.artist, r.name))]);
+  let searches = 0; let refills = 0;
+  let paused: RateLimitError | null = null;
+  while (true) {
+    if (!queue.cands.length) {
+      if (refills++ >= 2) break;
+      await fillCandidates(token, style);
+      if (!queue.cands.length) continue;
+    }
+    // Parmi les 6 prochains, un titre déjà cherché passe devant (aucun appel).
+    let i = queue.cands.slice(0, 6).findIndex(isCached);
+    if (i < 0) {
+      if (paused || searches >= MAX_SEARCHES_PER_CARD) {
+        // Recherche en pause ou trop d'introuvables : on n'utilise plus que le cache.
+        i = queue.cands.findIndex(isCached);
+        if (i < 0) break;
+      } else i = 0;
+    }
+    const [c] = queue.cands.splice(i, 1);
+    if (!isCached(c)) searches++;
+    let r: Reco | null = null;
+    try { r = await resolveOnSpotify(c, token); }
+    catch (e) { if (e instanceof RateLimitError) { paused = e; queue.cands.unshift(c); continue; } }
+    if (r && stillNew(r, lib, answered, proposed)) return r;
+  }
+  if (paused) throw paused; // plus rien en cache et la recherche est en pause : on prévient
+  return null;
+}
+
+// Prépare un seul titre d'avance, en arrière-plan.
+function prefetch(token: string, style?: string) {
+  const queue = getQueue(style);
+  if (queue.resolving || queue.ready.length >= 1) return;
+  queue.resolving = resolveOne(token, style)
+    .then((r) => { if (r) queue.ready.push(r); })
+    .catch(() => {})
+    .finally(() => { queue.resolving = null; });
+}
+
 export async function nextReco(token: string, style?: string): Promise<Reco | null> {
   const queue = getQueue(style);
+  if (queue.resolving && !queue.ready.length) await queue.resolving; // la prochaine était déjà en préparation
+  const fb = await readFeedback();
+  const lib = await readLibrary(token, fb.playlistId);
+  const answered = new Set(fb.answers.map((a) => a.id));
+  const proposed = new Set(fb.proposed);
   let r: Reco | null = null;
-  // Jusqu'à 4 tournées de génération (graines tirées au hasard à chaque fois) avant d'abandonner.
-  for (let attempt = 0; attempt < 4 && !r; attempt++) {
-    if (!queue.items.length) {
-      queue.error = undefined;
-      await fill(token, style);
-      // Spotify demande une pause : on prévient au lieu de réessayer en boucle.
-      if (!queue.items.length && queue.error instanceof RateLimitError) throw queue.error;
-    }
-    const fb = await readFeedback();
-    const lib = await readLibrary(token, fb.playlistId);
-    const answered = new Set(fb.answers.map((a) => a.id));
-    const proposed = new Set(fb.proposed);
-    while (queue.items.length && !r) {
-      const c = queue.items.shift()!;
-      if (stillNew(c, lib, answered, proposed)) r = c;
-    }
-  }
+  while (queue.ready.length && !r) { const c = queue.ready.shift()!; if (stillNew(c, lib, answered, proposed)) r = c; }
+  if (!r) r = await resolveOne(token, style);
   if (r) await updateFeedback((f) => { f.proposed = [trackKey(r.artist, r.name), ...f.proposed].slice(0, 2000); });
-  if (queue.items.length < 3) void fill(token, style); // on prépare la suite en arrière-plan
+  prefetch(token, style);
+  if (queue.cands.length < 4) void fillCandidates(token, style).catch(() => {});
   return r;
 }
 

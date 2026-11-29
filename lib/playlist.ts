@@ -14,7 +14,7 @@ export async function createPlaylist(token: string, name = NAME): Promise<string
   let res = await api("POST", "/me/playlists", token, body);
   if (res.status === 404 || res.status === 405) {
     // Ancienne route de l'API Spotify
-    const me = await spotifyGet<{ id: string }>("/me", token, 60 * 60 * 1000);
+    const me = await spotifyGet<{ id: string }>("/me", token, 24 * 60 * 60 * 1000);
     res = await api("POST", `/users/${encodeURIComponent(me.id)}/playlists`, token, body);
   }
   if (!res.ok) throw new Error(`Création de la playlist impossible (${res.status}) : ${await res.text()}`);

@@ -28,6 +28,15 @@ export function cachedSearch(artist: string, name: string): TasteTrack | null | 
   return e.t;
 }
 
+// Compteur : titres servis depuis le cache (0 appel) vs recherches Spotify réellement faites.
+const stats = (globalThis as unknown as { __searchStats?: { hits: number; misses: number } });
+const counters = stats.__searchStats ?? (stats.__searchStats = { hits: 0, misses: 0 });
+export function countSearch(hit: boolean) { if (hit) counters.hits++; else counters.misses++; }
+export function searchCacheStats() {
+  const n = counters.hits + counters.misses;
+  return { served: counters.hits, searched: counters.misses, hitRate: n ? `${Math.round((counters.hits / n) * 100)} %` : "—", size: load().size };
+}
+
 export function storeSearch(artist: string, name: string, t: TasteTrack | null) {
   const m = load();
   m.set(trackKey(artist, name), { at: Date.now(), t });
