@@ -1,36 +1,221 @@
-# Spotify Reco
+<div align="center">
 
-Site perso (en local) qui propose des découvertes musicales à partir de tes goûts Spotify,
-avec des recommandations fournies par Last.fm.
+# 🎧 Spotify Reco
 
-## Installation
+**Trouve ta prochaine obsession musicale.**
 
-1. Installe [Node.js](https://nodejs.org) 20 ou plus récent.
-2. Dans ce dossier : `npm install`
-3. Copie `.env.example` en `.env.local` et remplis :
-   - `SPOTIFY_CLIENT_ID` et `SPOTIFY_CLIENT_SECRET` : sur le [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), dans les « Settings » de ton appli.
-   - `LASTFM_API_KEY` : sur [last.fm/api/account/create](https://www.last.fm/api/account/create).
-   - Dans l'appli Spotify, la Redirect URI doit être exactement `http://127.0.0.1:3000/api/auth/callback` (Spotify refuse `localhost`).
-4. Lance `npm run dev` puis ouvre **http://127.0.0.1:3000** (pas `localhost`, sinon les cookies de connexion ne suivent pas).
+Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu ne connais pas encore,
+à partir de tes goûts Spotify et des recommandations de Last.fm.
 
-## Lancer avec Docker (Docker Desktop)
+![Next.js](https://img.shields.io/badge/Next.js-16-000?logo=nextdotjs)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Desktop-2496ed?logo=docker&logoColor=white)
+![Spotify](https://img.shields.io/badge/Spotify-Web%20API-1ed760?logo=spotify&logoColor=white)
+![Last.fm](https://img.shields.io/badge/Last.fm-API-d51007?logo=lastdotfm&logoColor=white)
 
-1. Installe [Docker Desktop](https://www.docker.com/products/docker-desktop/) et lance-le.
-2. Remplis `.env.local` comme ci-dessus (les clés ne sont jamais copiées dans l'image : elles sont lues au lancement).
-3. Dans ce dossier : `docker compose up -d --build`
-4. Ouvre **http://127.0.0.1:3000**. Le conteneur `spotify-reco` apparaît dans Docker Desktop (démarrer / arrêter / journal).
+<img src="docs/screenshots/decouvrir.jpg" alt="Page Découvrir" width="760">
 
-- Tes données (profil, « j'aime / j'aime pas », caches) restent dans le dossier `data/` de ton PC.
-- Après une mise à jour du code : `git pull` puis `docker compose up -d --build`.
-- Le site ne doit pas tourner en même temps avec `npm run dev` (même port 3000).
+<sub>Captures réalisées avec des données fictives (artistes et titres inventés).</sub>
 
-## Feuille de route
+</div>
 
-1. Mise en place et connexion Spotify ✅
-2. Lecture de tes goûts (top artistes/titres, titres likés) + questions de départ (styles écoutés, style à bannir…) ✅
-3. Boucle « j'aime / j'aime pas » avec Last.fm (page Découvrir), lecteur Spotify intégré, ajout à une playlist ✅
-4. Recommandations par style (pastilles ou n'importe quel style Last.fm, ex. « shoegaze ») ✅
+---
 
-## Où sont stockées tes données ?
+## Sommaire
 
-Tes réponses aux questions de départ sont enregistrées dans `data/profile.json`, et tes « j'aime / j'aime pas » dans `data/feedback.json`, sur ton PC uniquement (ce dossier n'est pas envoyé sur GitHub).
+- [Fonctionnalités](#-fonctionnalités)
+- [Aperçu](#-aperçu)
+- [Comment ça marche](#-comment-ça-marche)
+- [Installation avec Docker](#-installation-avec-docker)
+- [Configuration Spotify et Last.fm](#-configuration-spotify-et-lastfm)
+- [Tes données](#-tes-données)
+- [Quota Spotify](#-quota-spotify)
+- [Développement](#-développement)
+- [Structure du projet](#-structure-du-projet)
+
+## ✨ Fonctionnalités
+
+| | |
+|---|---|
+| 🎯 **Questions de départ** | Styles écoutés, styles à bannir, artistes adorés et niveau d'aventure (« proche de mes goûts » ↔ « totalement nouveau »). Modifiables à tout moment. |
+| 👤 **Tes goûts Spotify** | Artistes et titres du moment, genres dominants et derniers likes, sur l'accueil. |
+| 💚 **J'aime / j'aime pas** | Une carte à la fois sur la page Découvrir. Chaque réponse affine les propositions suivantes, avec la raison affichée (« Parce que tu aimes… »). |
+| 🎨 **Découverte par style** | Pastilles (Indie, Jazz, Électro…) ou n'importe quel style Last.fm tapé à la main (shoegaze, city pop…). |
+| ▶️ **Lecteur intégré** | Titres complets via le Web Playback SDK (Spotify Premium), avec pause, avance et volume. |
+| 📂 **Playlists** | Ajout d'un titre ou de tous tes coups de cœur à une playlist existante, à une nouvelle, ou à tes Titres likés. |
+| 🚫 **Pas de doublons** | Les titres déjà likés, déjà dans tes playlists, les styles bannis et les artistes rejetés ne sont jamais proposés. |
+| ⌨️ **Clavier** | `←` j'aime pas · `→` j'aime · `↓` passer · `espace` écouter. |
+| 🖥️ **Appli Spotify** | Les liens « Ouvrir dans Spotify » ouvrent directement l'application de bureau. |
+
+## 📸 Aperçu
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/connexion.jpg" alt="Connexion"><p align="center"><b>Connexion</b><br><sub>Un clic pour connecter ton compte Spotify.</sub></p></td>
+    <td width="50%"><img src="docs/screenshots/questions.jpg" alt="Questions de départ"><p align="center"><b>Questions de départ</b><br><sub>Tes styles, ce que tu bannis, ton goût de l'aventure.</sub></p></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/style.jpg" alt="Découverte par style"><p align="center"><b>Découverte par style</b><br><sub>Ici le jazz, en partant de tes goûts.</sub></p></td>
+    <td><img src="docs/screenshots/playlist.jpg" alt="Ajout à une playlist"><p align="center"><b>Ajout à une playlist</b><br><sub>Recherche, nouvelle playlist ou Titres likés.</sub></p></td>
+  </tr>
+</table>
+
+<details>
+<summary><b>Voir l'accueil en entier</b></summary>
+<br>
+<p align="center"><img src="docs/screenshots/accueil.jpg" alt="Accueil" width="760"></p>
+</details>
+
+## 🧠 Comment ça marche
+
+```
+ Spotify (tes tops, tes likes, tes playlists)
+        │
+        ▼
+ Tes goûts + tes réponses aux questions + tes j'aime / j'aime pas
+        │
+        ▼
+ Last.fm : titres et artistes similaires, meilleurs titres d'un style
+        │
+        ▼
+ Filtre : déjà likés, déjà en playlist, styles bannis, artistes rejetés
+        │
+        ▼
+ Recherche Spotify de la carte à afficher ──▶ lecture + j'aime / j'aime pas
+```
+
+Les recommandations viennent de Last.fm (gratuit), car Spotify a fermé ses API de recommandation aux nouvelles applis.
+Spotify sert à lire tes goûts, à jouer les titres et à gérer tes playlists.
+
+## 🐳 Installation avec Docker
+
+**Prérequis :** [Docker Desktop](https://www.docker.com/products/docker-desktop/), un compte **Spotify Premium** et les clés décrites [plus bas](#-configuration-spotify-et-lastfm).
+
+```bash
+git clone https://github.com/Qubat08/Spotify-Reco.git
+cd Spotify-Reco
+cp .env.example .env.local      # puis remplis les clés
+docker compose up -d --build
+```
+
+Ouvre ensuite **http://127.0.0.1:3000**. Utilise bien `127.0.0.1` et pas `localhost`, sinon la connexion Spotify échoue.
+
+Le conteneur `spotify-reco` apparaît dans Docker Desktop, d'où tu peux le démarrer, l'arrêter ou lire son journal.
+
+| Action | Commande |
+|---|---|
+| Arrêter | `docker compose stop` |
+| Redémarrer | `docker compose restart` |
+| Voir le journal | `docker compose logs -f` |
+| Mettre à jour | `git pull` puis `docker compose up -d --build` |
+
+Bon à savoir :
+- Les clés de `.env.local` sont lues au démarrage et ne sont jamais copiées dans l'image.
+- Le port n'est publié que sur `127.0.0.1`, le site n'est donc pas visible depuis le réseau.
+- Le conteneur redémarre tout seul avec Docker Desktop (`restart: unless-stopped`).
+
+## 🔑 Configuration Spotify et Last.fm
+
+Toutes les clés vont dans `.env.local`, qui n'est jamais envoyé sur GitHub :
+
+```ini
+SPOTIFY_CLIENT_ID=...
+SPOTIFY_CLIENT_SECRET=...
+SPOTIFY_REDIRECT_URI=http://127.0.0.1:3000/api/auth/callback
+LASTFM_API_KEY=...
+```
+
+**Spotify**
+1. Crée une appli sur le [Spotify Developer Dashboard](https://developer.spotify.com/dashboard). Depuis 2026, il faut un compte Premium pour en créer une.
+2. Coche **Web API** et **Web Playback SDK**.
+3. Ajoute la Redirect URI exacte `http://127.0.0.1:3000/api/auth/callback` (Spotify refuse `localhost`).
+4. Copie le Client ID et le Client Secret dans `.env.local`.
+
+**Last.fm**
+1. Crée une clé sur [last.fm/api/account/create](https://www.last.fm/api/account/create).
+2. Copie la clé API dans `.env.local`.
+
+<details>
+<summary>Autorisations demandées à Spotify</summary>
+
+- `user-top-read`, `user-library-read`, `user-library-modify` : tes tops et tes titres likés.
+- `playlist-read-private`, `playlist-read-collaborative`, `playlist-modify-private`, `playlist-modify-public` : lire tes playlists et y ajouter des titres.
+- `streaming`, `user-read-playback-state`, `user-modify-playback-state` : le lecteur intégré.
+- `user-read-email`, `user-read-private` : ton nom et le type de compte (Premium).
+</details>
+
+## 💾 Tes données
+
+Tout reste sur ton PC, dans le dossier `data/` (monté dans le conteneur, et exclu de Git) :
+
+| Fichier | Contenu |
+|---|---|
+| `profile.json` | Tes réponses aux questions de départ |
+| `feedback.json` | Tes j'aime / j'aime pas |
+| `*-cache.json` | Caches (likes, tops, playlists, recherches) pour limiter les appels à Spotify |
+| `spotify-cooldown.json` | Pause éventuelle imposée par Spotify |
+
+Pour repartir de zéro, supprime le contenu de `data/`.
+
+## 🚦 Quota Spotify
+
+Une appli Spotify en mode développement a un quota d'appels faible. Le site est conçu pour l'économiser :
+
+- **Recherche à la demande** : seule la carte affichée (plus une d'avance) est cherchée sur Spotify. Le filtrage se fait avant.
+- **Caches sur disque** : tops et profil 24 h, playlists 1 h, likes synchronisés par petits morceaux.
+- **Garde-fou** : 3 appels en parallèle au plus, 20 appels par 30 s et 10 recherches par minute.
+- **Pause automatique** : si Spotify répond « trop de requêtes » (429), seul le type d'appel concerné est mis en pause. Le reste du site continue.
+
+En moyenne, une carte Découvrir coûte 2 à 3 appels. Le détail est visible sur **http://127.0.0.1:3000/api/spotify-stats**.
+
+Le bouton « ↻ Actualiser depuis Spotify » de l'accueil force la mise à jour des caches.
+
+## 🛠️ Développement
+
+Sans Docker, avec [Node.js](https://nodejs.org) 20 ou plus :
+
+```bash
+npm install
+npm run dev        # http://127.0.0.1:3000
+```
+
+Ne lance pas `npm run dev` et le conteneur en même temps, car ils utilisent tous les deux le port 3000.
+
+**Stack :** Next.js 16 (App Router, sortie `standalone`), React 19, TypeScript, sans base de données (fichiers JSON).
+
+## 📁 Structure du projet
+
+```
+app/
+├── page.tsx              Accueil (profil, tops, derniers likes)
+├── onboarding/           Questions de départ
+├── decouvrir/            Cartes j'aime / j'aime pas, styles, choix de playlist
+├── player.tsx            Lecteur Web Playback partagé
+└── api/
+    ├── auth/             Connexion Spotify (OAuth)
+    ├── reco/             Propositions, avis, likes, ajout en playlist, styles
+    ├── player/           Lecture sur le lecteur intégré
+    └── spotify-stats/    Compteurs d'appels Spotify
+lib/
+├── spotify.ts            Client Spotify central (file d'attente, budget, pauses)
+├── lastfm.ts             Client Last.fm
+├── reco.ts               Moteur de recommandation
+├── library.ts            Likes et playlists (cache + synchro)
+└── profile.ts, feedback.ts, taste.ts, ...
+data/                     Tes données (non versionné)
+docs/screenshots/         Captures du README
+```
+
+## 🗺️ Feuille de route
+
+- [x] Connexion Spotify
+- [x] Lecture de tes goûts et questions de départ
+- [x] Boucle j'aime / j'aime pas avec Last.fm, lecteur intégré, playlists
+- [x] Recommandations par style
+- [x] Image Docker
+- [ ] Lecture automatique désactivable
+- [ ] Écarter plus tôt les titres introuvables sur Spotify
+
+---
+
+<div align="center"><sub>Projet perso, non affilié à Spotify ni à Last.fm.</sub></div>
