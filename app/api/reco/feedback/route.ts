@@ -1,7 +1,7 @@
 // Enregistre « j'aime / j'aime pas » (ou « passer ») et renvoie la découverte suivante.
 import { NextRequest, NextResponse } from "next/server";
 import { getAccessToken } from "@/lib/session";
-import { nextReco, type Reco } from "@/lib/reco";
+import { nextReco, PLAYLIST_PREFIX, type Reco } from "@/lib/reco";
 import { updateFeedback } from "@/lib/feedback";
 import { RateLimitError } from "@/lib/spotify";
 import { recoSource } from "@/lib/deezer";
@@ -12,13 +12,14 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   const token = await getAccessToken().catch(() => null);
   if (!token) return NextResponse.json({ error: "non connecté" }, { status: 401 });
-  const body = (await req.json().catch(() => null)) as { track?: Reco; liked?: boolean | null; style?: string } | null;
+  const body = (await req.json().catch(() => null)) as { track?: Reco; liked?: boolean | null; style?: string; playlist?: string } | null;
   const t = body?.track;
   if (!body || !t?.id || typeof t.name !== "string") return NextResponse.json({ error: "titre manquant" }, { status: 400 });
 
   const t0 = Date.now();
   debug("api", `POST /api/reco/feedback « ${t.artist} — ${t.name} » → ${body.liked === true ? "j'aime" : body.liked === false ? "j'aime pas" : "passer"}`);
-  const style = typeof body.style === "string" && body.style.trim() ? body.style.trim().slice(0, 60) : undefined;
+  const pl = typeof body.playlist === "string" && /^[A-Za-z0-9]{10,40}$/.test(body.playlist) ? body.playlist : null;
+  const style = pl ? `${PLAYLIST_PREFIX}${pl}` : typeof body.style === "string" && body.style.trim() ? body.style.trim().slice(0, 60) : undefined;
   let likes = 0;
   if (typeof body.liked === "boolean") { // null = « passer » : rien n'est enregistré
     const f = await updateFeedback((f) => {
