@@ -48,6 +48,7 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 | 🎵 **Enrichis ma playlist** | Choisis une de tes playlists Spotify (ex. musiques de film) : Découvrir ne propose que des titres dans son esprit, absents de la playlist, à y ajouter d'un clic. La playlist est lue une fois puis gardée en cache (relue seulement si elle change). |
 | ▶️ **Lecteur intégré** | Titres complets via le Web Playback SDK (Spotify Premium), avec pause, avance et volume. |
 | 📂 **Playlists** | Ajout d'un titre ou de tous tes coups de cœur à une playlist existante, à une nouvelle, ou à tes Titres likés. |
+| 🧹 **Chasse aux doublons** | Page Doublons : repère le même morceau en double dans une playlist ou dans tes titres likés, même sous une autre fiche Spotify (remaster, version single / album, compilation). Les autres versions (live, remix…) sont signalées sans être cochées. Retrait après confirmation, à partir des copies en cache (très peu d'appels Spotify). |
 | 🚫 **Pas de doublons** | Les titres déjà likés, déjà dans tes playlists, les styles bannis et les artistes rejetés ne sont jamais proposés. |
 | ⌨️ **Clavier** | `←` j'aime pas · `→` j'aime · `↓` passer · `espace` écouter. |
 | 🖥️ **Appli Spotify** | Les liens « Ouvrir dans Spotify » ouvrent directement l'application de bureau. |
@@ -193,10 +194,12 @@ app/
 ├── page.tsx              Accueil (profil, tops, derniers likes)
 ├── onboarding/           Questions de départ
 ├── decouvrir/            Cartes j'aime / j'aime pas, styles, choix de playlist
+├── doublons/             Chasse aux doublons (playlists et titres likés)
 ├── player.tsx            Lecteur Web Playback partagé
 └── api/
     ├── auth/             Connexion Spotify (OAuth)
     ├── reco/             Propositions, avis, likes, ajout en playlist, styles
+    ├── doublons/         Analyse et retrait des doublons
     ├── player/           Lecture sur le lecteur intégré
     └── spotify-stats/    Compteurs d'appels Spotify
 lib/
@@ -205,6 +208,8 @@ lib/
 ├── log.ts                Logs de debug (DEBUG_RECO=0 pour les couper)
 ├── reco.ts               Moteur de recommandation
 ├── library.ts            Likes et playlists (cache + synchro)
+├── duplicates.ts         Détection des doublons (titres nettoyés, ISRC, durées)
+├── dedupe.ts             Analyse et retrait des doublons sur Spotify
 └── profile.ts, feedback.ts, taste.ts, ...
 data/                     Tes données (non versionné)
 docs/screenshots/         Captures du README
