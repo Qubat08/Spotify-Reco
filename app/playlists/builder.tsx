@@ -132,6 +132,13 @@ function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: 
     if (v && !full && !picked.some((p) => p.toLowerCase() === v.toLowerCase())) setPicked((ps) => [...ps, v]);
     setTyped("");
   };
+  // Suggestions : styles connus contenant la saisie, et la saisie elle-même si c'est un style perso.
+  const [open, setOpen] = useState(false);
+  const q = typed.trim().toLowerCase();
+  const known = styles.filter((s) => !picked.some((p) => p.toLowerCase() === s.toLowerCase()) && (!q || s.toLowerCase().includes(q))).slice(0, 8);
+  // Le style tapé tel quel passe en dernier quand des styles connus correspondent (sinon en premier).
+  const custom = q && !styles.some((s) => s.toLowerCase() === q) ? [{ value: typed.trim(), custom: true }] : [];
+  const suggestions = [...known.map((value) => ({ value, custom: false })), ...custom];
   const allStyles = typed.trim() && !full ? [...picked, typed.trim()] : picked; // un style tapé sans Entrée compte aussi
   const [mix, setMix] = useState<Mix>("balanced");
   const ok = moment.trim().length > 0 && !busy;
@@ -156,7 +163,7 @@ function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: 
         ))}
       </div>
       <div className="gp-bar-row">
-        <label className="gp-field gp-style">
+        <div className="gp-field gp-style" onMouseDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).tagName === "SPAN") { e.preventDefault(); e.currentTarget.querySelector("input")?.focus(); } }}>
           <span>Styles</span>
           {picked.map((s) => (
             <span key={s} className="gp-style-chip">{s}
@@ -164,19 +171,28 @@ function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: 
             </span>
           ))}
           {!full && (
-            <input list="gp-styles" value={typed} placeholder={picked.length ? "+ un autre" : "tous"} maxLength={40}
-              onChange={(e) => {
-                const v = e.target.value;
-                // Choix dans la liste proposée, ou virgule : ajouté tout de suite
-                if (v.endsWith(",") || styles.some((s) => s === v)) addStyle(v); else setTyped(v);
-              }}
+            // Pas de <datalist> : son rendu varie selon le navigateur (texte fantôme superposé à la saisie).
+            <input value={typed} placeholder={typed ? "" : picked.length ? "+ un autre" : "tous"} maxLength={40} autoComplete="off"
+              size={Math.max(8, typed.length + 1)} aria-label="Ajouter un style"
+              onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+              onChange={(e) => { const v = e.target.value; if (v.endsWith(",")) addStyle(v); else { setTyped(v); setOpen(true); } }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && typed.trim()) { e.preventDefault(); addStyle(typed); }
                 else if (e.key === "Backspace" && !typed && picked.length) setPicked((ps) => ps.slice(0, -1));
+                else if (e.key === "Escape") setOpen(false);
               }} />
           )}
-          <datalist id="gp-styles">{styles.filter((s) => !picked.includes(s)).map((s) => <option key={s} value={s} />)}</datalist>
-        </label>
+          {open && !full && suggestions.length > 0 && (
+            <div className="gp-suggest" role="listbox">
+              {suggestions.map((s) => (
+                <button type="button" key={s.value} role="option" aria-selected={false} className={s.custom ? "custom" : ""}
+                  onMouseDown={(e) => { e.preventDefault(); addStyle(s.value); }}>
+                  {s.custom ? <>＋ Ajouter « {s.value} »</> : s.value}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="gp-field" role="radiogroup" aria-label="Mélange">
           <span>Mélange</span>
           {MIXES.map((m) => <button type="button" key={m.id} role="radio" aria-checked={mix === m.id} className={mix === m.id ? "on" : ""} title={m.hint} onClick={() => setMix(m.id)}>{m.label}</button>)}
