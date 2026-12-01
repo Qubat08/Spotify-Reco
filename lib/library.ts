@@ -10,11 +10,14 @@ import { readFileSync, promises as fs } from "fs";
 import path from "path";
 import { spotifyGet } from "./spotify";
 import { trackKey } from "./feedback";
-import { fmt, type TasteTrack, type Track } from "./taste";
+import { fmt, pickImage, type TasteTrack, type Track } from "./taste";
 
 type T = { id: string | null; name: string; artists?: { name: string }[] } | null;
 type Page<I> = { items: I[]; next: string | null };
 export type Library = { ids: Set<string>; keys: Set<string> };
+// Fiche d'un titre liké, gardée pour la page Doublons (durée et ISRC pour reconnaître un même enregistrement).
+export type LikedTrack = { id: string; name: string; artist: string; album?: string; ms?: number; isrc?: string; addedAt?: string; image?: string };
+type LikedItem = { added_at?: string; track: (Track & { duration_ms?: number; external_ids?: { isrc?: string } }) | null };
 
 const FILE = path.join(process.cwd(), "data", "library-cache.json");
 const SYNC_EVERY = 10 * 60 * 1000;          // mise à jour partielle
@@ -25,6 +28,7 @@ type Store = {
   likedIds: string[];           // du plus récent au plus ancien
   likedKeys: string[];
   recent: TasteTrack[];         // 20 derniers likes (affichés sur l'accueil)
+  liked?: LikedTrack[];         // fiches de tous les likes, du plus récent au plus ancien (absent = ancien cache)
   syncedAt: number; fullAt: number;
   playlist?: { id: string; ids: string[]; keys: string[]; at: number };
 };
@@ -63,22 +67,30 @@ const keyOf = (t: { name: string; artists?: { name: string }[] }) => trackKey((t
 async function syncLiked(token: string, full: boolean) {
   const m = mem(); const s = m.store;
   const known = new Set(s.likedIds);
-  const newIds: string[] = []; const newKeys: string[] = []; const recent: TasteTrack[] = [];
+  const newIds: string[] = []; const newKeys: string[] = []; const recent: TasteTrack[] = []; const details: LikedTrack[] = [];
   for (let offset = 0; offset < 5000; offset += 50) {
-    const p = await spotifyGet<Page<{ track: Track | null }>>(`/me/tracks?limit=50&offset=${offset}`, token);
+    const p = await spotifyGet<Page<LikedItem>>(`/me/tracks?limit=50&offset=${offset}`, token);
     let reachedKnown = false;
     for (const i of p.items) {
       const t = i.track;
       if (!t?.name) continue;
       if (recent.length < 20) recent.push(fmt(t));
       if (!full && t.id && known.has(t.id)) { reachedKnown = true; break; }
-      if (t.id) newIds.push(t.id);
+      if (t.id) {
+        newIds.push(t.id);
+        details.push({ id: t.id, name: t.name, artist: t.artists.map((a) => a.name).join(", "), album: t.album?.name || undefined,
+          ms: t.duration_ms || undefined, isrc: t.external_ids?.isrc || undefined, addedAt: i.added_at || undefined,
+          image: pickImage(t.album?.images) ?? undefined });
+      }
       newKeys.push(keyOf(t));
     }
     if (!p.next || (reachedKnown && recent.length >= 20)) break;
   }
-  if (full) { s.likedIds = newIds; s.likedKeys = newKeys; s.fullAt = Date.now(); }
-  else { s.likedIds = [...newIds, ...s.likedIds]; s.likedKeys = [...newKeys, ...s.likedKeys]; }
+  if (full) { s.likedIds = newIds; s.likedKeys = newKeys; s.liked = details; s.fullAt = Date.now(); }
+  else {
+    s.likedIds = [...newIds, ...s.likedIds]; s.likedKeys = [...newKeys, ...s.likedKeys];
+    if (s.liked) s.liked = [...details, ...s.liked];
+  }
   if (recent.length) s.recent = recent;
   s.syncedAt = Date.now();
   m.lib = buildLib(s);
@@ -132,6 +144,34 @@ export async function readLibrary(token: string, playlistId?: string): Promise<L
   if (m.syncing && (!s.syncedAt || needPl)) await m.syncing.catch(() => {});
   else if (m.syncing) await Promise.race([m.syncing.catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   return m.lib;
+}
+
+// Fiches de tous tes likes (page Doublons). La première fois (ancien cache sans fiches) : une relecture
+// complète, 1 appel par tranche de 50 likes ; ensuite la mise à jour partielle habituelle suffit.
+export async function likedTracks(token: string, check = false): Promise<{ tracks: LikedTrack[]; at: number }> {
+  const m = mem();
+  if (!m.store.liked) {
+    if (!m.syncing) m.syncing = syncLiked(token, true).finally(() => { m.syncing = undefined; });
+    await m.syncing;
+    if (!m.store.liked) await syncLiked(token, true); // une synchro partielle était déjà en cours
+  } else {
+    if (check) m.store.syncedAt = 0;
+    await readLibrary(token);
+  }
+  return { tracks: m.store.liked ?? [], at: m.store.syncedAt };
+}
+
+// Après un retrait de titres likés (page Doublons) : le cache est corrigé sans rien relire.
+// Les clés « artiste|titre » restent : une autre version est toujours likée, inutile de la reproposer.
+export function forgetLiked(ids: string[]) {
+  const m = mem(); const s = m.store;
+  const gone = new Set(ids);
+  s.likedIds = s.likedIds.filter((id) => !gone.has(id));
+  if (s.liked) s.liked = s.liked.filter((t) => !gone.has(t.id));
+  s.recent = s.recent.filter((t) => !gone.has(t.id));
+  const inPl = new Set(s.playlist?.ids ?? []);
+  for (const id of ids) if (!inPl.has(id)) m.lib.ids.delete(id);
+  save();
 }
 
 // Tes 20 derniers likes, tirés du cache (aucun appel s'il est frais).

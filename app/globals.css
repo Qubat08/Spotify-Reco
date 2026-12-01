@@ -442,3 +442,55 @@ kbd { font-family: inherit; font-size: 0.72rem; padding: 1px 6px; border-radius:
 .pl-item:hover { background: var(--surface-hover); }
 .pl-item.on { background: var(--accent); color: #04120a; font-weight: 600; }
 .card-msg { margin-top: 8px; font-size: 0.85rem; }
+
+/* ---------- Page Doublons ---------- */
+.btn.danger { background: var(--danger); color: #1a0308; box-shadow: 0 8px 24px -8px rgba(255, 92, 122, 0.6); }
+.btn.danger:hover { box-shadow: 0 12px 30px -8px rgba(255, 92, 122, 0.75); }
+.link-btn { background: none; border: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
+.link-btn:disabled { opacity: 0.5; cursor: default; }
+.dup-toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
+.dup-toolbar .btn { padding: 10px 20px; font-size: 0.88rem; }
+.dup-note { margin: -8px 0 18px; max-width: 720px; font-size: 0.85rem; }
+.dup-list { display: flex; flex-direction: column; gap: 10px; }
+.dup-list .card + .card { margin-top: 0; }
+.dup-source { padding: 10px 14px; transition: border-color 0.15s ease; }
+.dup-source.open { border-color: rgba(255, 255, 255, 0.16); }
+.dup-row { display: flex; align-items: center; gap: 12px; }
+.dup-status { font-size: 0.85rem; white-space: nowrap; }
+.dup-pill { padding: 4px 10px; border-radius: 999px; font-weight: 600; font-size: 0.78rem; }
+.dup-pill.ok { color: #9ff5c1; background: rgba(30, 215, 96, 0.12); }
+.dup-pill.warn { color: #ffd9a0; background: rgba(255, 170, 60, 0.14); }
+.dup-err { color: var(--danger); }
+.dup-error { margin: 8px 0 4px 56px; }
+.dup-detail { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 14px; }
+.dup-group { display: flex; flex-direction: column; gap: 2px; }
+.dup-group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 0 8px 4px; font-size: 0.92rem; }
+.dup-kind { font-size: 0.72rem; font-weight: 600; padding: 3px 9px; border-radius: 999px; white-space: nowrap; cursor: help; }
+.dup-kind.exact { color: #ffb3c1; background: rgba(255, 92, 122, 0.14); }
+.dup-kind.same { color: #ffd9a0; background: rgba(255, 170, 60, 0.14); }
+.dup-kind.variant { color: #c9bcff; background: rgba(124, 92, 255, 0.16); }
+.dup-entry { display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 10px; cursor: pointer; transition: background 0.15s ease; }
+.dup-entry:hover { background: var(--surface-hover); }
+.dup-entry input { accent-color: var(--danger); width: 16px; height: 16px; flex: none; cursor: pointer; }
+.dup-entry-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.dup-entry-name { font-weight: 600; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dup-entry.out .dup-entry-name { text-decoration: line-through; text-decoration-color: rgba(255, 179, 193, 0.6); color: var(--muted); }
+.dup-entry-meta { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 0.78rem; color: var(--muted); }
+.dup-entry-meta span + span::before { content: "·"; margin-right: 10px; }
+.dup-action { font-size: 0.75rem; color: #9ff5c1; white-space: nowrap; }
+.dup-action.out { color: #ffb3c1; }
+.dup-entry .track-open { opacity: 0.6; }
+.dup-entry:hover .track-open { opacity: 1; }
+.dup-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 4px 8px 4px; }
+.dup-foot .muted { font-size: 0.8rem; }
+.dup-confirm-list { margin: 0; padding: 0 0 0 18px; overflow-y: auto; max-height: 260px; font-size: 0.88rem; display: flex; flex-direction: column; gap: 4px; }
+@media (max-width: 560px) { .dup-action { display: none; } .dup-error { margin-left: 0; } }
+.dup-play { position: relative; width: 40px; height: 40px; flex: none; border-radius: 8px; border: none; padding: 0; cursor: pointer;
+  background: #26262f; color: var(--text); display: grid; place-items: center; overflow: hidden; font-size: 0.8rem; }
+.dup-play img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.dup-play span { position: relative; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(0, 0, 0, 0.55); transition: transform 0.15s ease, background 0.15s ease; }
+.dup-play:hover span { transform: scale(1.1); background: var(--accent); color: #04120a; }
+.dup-entry.active { background: rgba(30, 215, 96, 0.10); }
+.dup-entry.active .dup-entry-name { color: var(--accent); }
+.dup-entry.active .dup-play span { background: var(--accent); color: #04120a; }
