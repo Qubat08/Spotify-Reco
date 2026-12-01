@@ -64,6 +64,10 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
     <td><img src="docs/screenshots/style.jpg" alt="Découverte par style"><p align="center"><b>Découverte par style</b><br><sub>Ici le jazz, en partant de tes goûts.</sub></p></td>
     <td><img src="docs/screenshots/playlist.jpg" alt="Ajout à une playlist"><p align="center"><b>Ajout à une playlist</b><br><sub>Recherche, nouvelle playlist ou Titres likés.</sub></p></td>
   </tr>
+  <tr>
+    <td><img src="docs/screenshots/doublons.jpg" alt="Chasse aux doublons"><p align="center"><b>Chasse aux doublons</b><br><sub>Même fiche en double, remaster, autres versions (live…), avec écoute de chaque version.</sub></p></td>
+    <td><img src="docs/screenshots/doublons-confirmation.jpg" alt="Confirmation du retrait"><p align="center"><b>Confirmation du retrait</b><br><sub>Rien n'est retiré sans ta validation.</sub></p></td>
+  </tr>
 </table>
 
 <details>
