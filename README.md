@@ -49,6 +49,7 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 | ▶️ **Lecteur intégré** | Chaque carte Découvrir joue l'extrait Deezer de 30 s ; « 🎧 Écouter en entier » lance le titre complet via le Web Playback SDK (Spotify Premium). Lecture automatique des cartes désactivable. |
 | 📂 **Playlists** | Ajout d'un titre ou de tous tes coups de cœur à une playlist existante, à une nouvelle, ou à tes Titres likés. |
 | 🧹 **Chasse aux doublons** | Page Doublons : repère le même morceau en double dans une playlist ou dans tes titres likés, même sous une autre fiche Spotify (remaster, version single / album, compilation). Les autres versions (live, remix…) sont signalées sans être cochées. Retrait après confirmation, à partir des copies en cache (très peu d'appels Spotify). |
+| 🕘 **Historique des découvertes** | Tout ce que tu as aimé, refusé, passé ou ajouté depuis Découvrir, avec le taux de « j'aime » par style (et par playlist enrichie), tes artistes les plus aimés et une liste filtrable. « Continuer → » relance Découvrir sur un style. Accessible depuis le menu de ta photo de profil, en haut à droite (avec Déconnexion). Aucun appel Spotify. |
 | 🚫 **Pas de doublons** | Les titres déjà likés, déjà dans tes playlists, les styles bannis et les artistes rejetés ne sont jamais proposés. |
 | ⌨️ **Clavier** | `←` j'aime pas · `→` j'aime · `↓` passer · `espace` écouter. |
 | 🖥️ **Appli Spotify** | Les liens « Ouvrir dans Spotify » ouvrent directement l'application de bureau. |
@@ -67,6 +68,9 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
   <tr>
     <td><img src="docs/screenshots/doublons.jpg" alt="Chasse aux doublons"><p align="center"><b>Chasse aux doublons</b><br><sub>Même fiche en double, remaster, autres versions (live…), avec écoute de chaque version.</sub></p></td>
     <td><img src="docs/screenshots/doublons-confirmation.jpg" alt="Confirmation du retrait"><p align="center"><b>Confirmation du retrait</b><br><sub>Rien n'est retiré sans ta validation.</sub></p></td>
+  </tr>
+  <tr>
+    <td colspan="2"><p align="center"><img src="docs/screenshots/historique.jpg" alt="Historique des découvertes" width="560"></p><p align="center"><b>Historique des découvertes</b><br><sub>Tes réponses par style, tes artistes préférés et la liste complète, filtrable.</sub></p></td>
   </tr>
 </table>
 
@@ -163,6 +167,7 @@ Tout reste sur ton PC, dans le dossier `data/` (monté dans le conteneur, et exc
 |---|---|
 | `profile.json` | Tes réponses aux questions de départ |
 | `feedback.json` | Tes j'aime / j'aime pas |
+| `history.json` | Historique des découvertes (j'aime, j'aime pas, passés, ajouts), 5000 derniers événements |
 | `*-cache.json` | Caches (likes, tops, playlists, recherches) pour limiter les appels à Spotify |
 | `spotify-cooldown.json` | Pause éventuelle imposée par Spotify |
 
@@ -202,6 +207,8 @@ app/
 ├── onboarding/           Questions de départ
 ├── decouvrir/            Cartes j'aime / j'aime pas, styles, choix de playlist
 ├── doublons/             Chasse aux doublons (playlists et titres likés)
+├── historique/           Historique des découvertes et stats par style
+├── account-menu.tsx      Menu de la photo de profil (Historique, Déconnexion)
 ├── player.tsx            Lecteur Web Playback partagé
 └── api/
     ├── auth/             Connexion Spotify (OAuth)
@@ -217,6 +224,7 @@ lib/
 ├── library.ts            Likes et playlists (cache + synchro)
 ├── duplicates.ts         Détection des doublons (titres nettoyés, ISRC, durées)
 ├── dedupe.ts             Analyse et retrait des doublons sur Spotify
+├── history.ts            Journal des découvertes et statistiques par style
 └── profile.ts, feedback.ts, taste.ts, ...
 data/                     Tes données (non versionné)
 docs/screenshots/         Captures du README
@@ -245,6 +253,7 @@ Le rôle humain a été de décrire les besoins, de créer les applis Spotify et
 - [x] Lecture automatique désactivable
 - [x] Écarter les titres introuvables sur Spotify
 - [x] Extrait Deezer par défaut, titre complet à la demande
+- [x] Historique des découvertes avec stats par style
 
 ---
 
