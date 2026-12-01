@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAccessToken } from "@/lib/session";
 import { nextReco, resolveReco, PLAYLIST_PREFIX, DZ_PREFIX, type Reco } from "@/lib/reco";
 import { updateFeedback } from "@/lib/feedback";
+import { recordHistory } from "@/lib/history";
 import { RateLimitError } from "@/lib/spotify";
 import { recoSource } from "@/lib/deezer";
 import { debug, warn } from "@/lib/log";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   const token = await getAccessToken().catch(() => null);
   if (!token) return NextResponse.json({ error: "non connecté" }, { status: 401 });
-  const body = (await req.json().catch(() => null)) as { track?: Reco; liked?: boolean | null; style?: string; playlist?: string } | null;
+  const body = (await req.json().catch(() => null)) as { track?: Reco; liked?: boolean | null; style?: string; playlist?: string; playlistName?: string } | null;
   let t = body?.track;
   if (!body || !t?.id || typeof t.name !== "string" || typeof t.artist !== "string") return NextResponse.json({ error: "titre manquant" }, { status: 400 });
 
@@ -35,6 +36,10 @@ export async function POST(req: NextRequest) {
     debug("api", `j'aime « ${t.artist} — ${t.name} » → ${notFound ? "introuvable sur Spotify, écarté" : `trouvé sur Spotify (${t.id})`}`);
   }
   const track = t;
+  // Historique : les trois réponses, « passer » compris (un « J'aime » introuvable sur Spotify compte comme « passer »).
+  const styleName = pl && typeof body.playlistName === "string" ? body.playlistName.slice(0, 100) : undefined;
+  void recordHistory([{ action: body.liked === true && !notFound ? "like" : body.liked === false ? "dislike" : "skip",
+    id: track.id, name: track.name, artist: track.artist, image: track.image ?? null, url: track.url, why: track.why ?? "", style, styleName, at: new Date().toISOString() }]);
   if (typeof body.liked === "boolean" && !notFound) { // null = « passer » : rien n'est enregistré
     const f = await updateFeedback((f) => {
       f.answers = f.answers.filter((a) => a.id !== track.id);
