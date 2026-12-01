@@ -5,13 +5,13 @@
 **Trouve ta prochaine obsession musicale.**
 
 Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu ne connais pas encore,
-à partir de tes goûts Spotify et des recommandations de Last.fm.
+à partir de tes goûts Spotify et des recommandations de Deezer.
 
 ![Next.js](https://img.shields.io/badge/Next.js-16-000?logo=nextdotjs)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Desktop-2496ed?logo=docker&logoColor=white)
 ![Spotify](https://img.shields.io/badge/Spotify-Web%20API-1ed760?logo=spotify&logoColor=white)
-![Last.fm](https://img.shields.io/badge/Last.fm-API-d51007?logo=lastdotfm&logoColor=white)
+![Deezer](https://img.shields.io/badge/Deezer-API-a238ff?logo=deezer&logoColor=white)
 ![Réalisé par IA](https://img.shields.io/badge/R%C3%A9alis%C3%A9%20par-IA%20(Claude)-d97757?logo=anthropic&logoColor=white)
 
 <img src="docs/screenshots/decouvrir.jpg" alt="Page Découvrir" width="760">
@@ -30,7 +30,7 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 - [Aperçu](#-aperçu)
 - [Comment ça marche](#-comment-ça-marche)
 - [Installation avec Docker](#-installation-avec-docker)
-- [Configuration Spotify et Last.fm](#-configuration-spotify-et-lastfm)
+- [Configuration Spotify](#-configuration-spotify)
 - [Tes données](#-tes-données)
 - [Quota Spotify](#-quota-spotify)
 - [Développement](#-développement)
@@ -44,7 +44,7 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 | 🎯 **Questions de départ** | Styles écoutés, styles à bannir, artistes adorés et niveau d'aventure (« proche de mes goûts » ↔ « totalement nouveau »). Modifiables à tout moment. |
 | 👤 **Tes goûts Spotify** | Artistes et titres du moment, genres dominants et derniers likes, sur l'accueil. |
 | 💚 **J'aime / j'aime pas** | Une carte à la fois sur la page Découvrir. Chaque réponse affine les propositions suivantes, avec la raison affichée (« Parce que tu aimes… »). |
-| 🎨 **Découverte par style** | Pastilles (Indie, Jazz, Électro…) ou n'importe quel style Last.fm tapé à la main (shoegaze, city pop…). |
+| 🎨 **Découverte par style** | Pastilles (Indie, Jazz, Électro…) ou n'importe quel style tapé à la main (shoegaze, city pop…). |
 | ▶️ **Lecteur intégré** | Titres complets via le Web Playback SDK (Spotify Premium), avec pause, avance et volume. |
 | 📂 **Playlists** | Ajout d'un titre ou de tous tes coups de cœur à une playlist existante, à une nouvelle, ou à tes Titres likés. |
 | 🚫 **Pas de doublons** | Les titres déjà likés, déjà dans tes playlists, les styles bannis et les artistes rejetés ne sont jamais proposés. |
@@ -79,7 +79,7 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
  Tes goûts + tes réponses aux questions + tes j'aime / j'aime pas
         │
         ▼
- Last.fm : titres et artistes similaires, meilleurs titres d'un style
+ Deezer : artistes similaires, radio d'un artiste, playlists d'un style
         │
         ▼
  Filtre : déjà likés, déjà en playlist, styles bannis, artistes rejetés
@@ -88,12 +88,13 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
  Recherche Spotify de la carte à afficher ──▶ lecture + j'aime / j'aime pas
 ```
 
-Les recommandations viennent de Last.fm (gratuit), car Spotify a fermé ses API de recommandation aux nouvelles applis.
+Les recommandations viennent de l'API publique Deezer (gratuite, sans clé), car Spotify a fermé ses API de recommandation aux nouvelles applis
+et Last.fm réserve désormais son API aux abonnés Pro.
 Spotify sert à lire tes goûts, à jouer les titres et à gérer tes playlists.
 
 ## 🐳 Installation avec Docker
 
-**Prérequis :** [Docker Desktop](https://www.docker.com/products/docker-desktop/), un compte **Spotify Premium** et les clés décrites [plus bas](#-configuration-spotify-et-lastfm).
+**Prérequis :** [Docker Desktop](https://www.docker.com/products/docker-desktop/), un compte **Spotify Premium** et les clés décrites [plus bas](#-configuration-spotify).
 
 ```bash
 git clone https://github.com/Qubat08/Spotify-Reco.git
@@ -118,7 +119,7 @@ Bon à savoir :
 - Le port n'est publié que sur `127.0.0.1`, le site n'est donc pas visible depuis le réseau.
 - Le conteneur redémarre tout seul avec Docker Desktop (`restart: unless-stopped`).
 
-## 🔑 Configuration Spotify et Last.fm
+## 🔑 Configuration Spotify
 
 Toutes les clés vont dans `.env.local`, qui n'est jamais envoyé sur GitHub :
 
@@ -126,7 +127,6 @@ Toutes les clés vont dans `.env.local`, qui n'est jamais envoyé sur GitHub :
 SPOTIFY_CLIENT_ID=...
 SPOTIFY_CLIENT_SECRET=...
 SPOTIFY_REDIRECT_URI=http://127.0.0.1:3000/api/auth/callback
-LASTFM_API_KEY=...
 ```
 
 **Spotify**
@@ -135,9 +135,7 @@ LASTFM_API_KEY=...
 3. Ajoute la Redirect URI exacte `http://127.0.0.1:3000/api/auth/callback` (Spotify refuse `localhost`).
 4. Copie le Client ID et le Client Secret dans `.env.local`.
 
-**Last.fm**
-1. Crée une clé sur [last.fm/api/account/create](https://www.last.fm/api/account/create).
-2. Copie la clé API dans `.env.local`.
+**Deezer** : aucune clé à créer.
 
 <details>
 <summary>Autorisations demandées à Spotify</summary>
@@ -202,7 +200,8 @@ app/
     └── spotify-stats/    Compteurs d'appels Spotify
 lib/
 ├── spotify.ts            Client Spotify central (file d'attente, budget, pauses)
-├── lastfm.ts             Client Last.fm
+├── deezer.ts             Client Deezer (source des découvertes)
+├── log.ts                Logs de debug (DEBUG_RECO=0 pour les couper)
 ├── reco.ts               Moteur de recommandation
 ├── library.ts            Likes et playlists (cache + synchro)
 └── profile.ts, feedback.ts, taste.ts, ...
@@ -221,13 +220,13 @@ L'IA s'est chargée de tout :
 - l'image Docker ;
 - les pull requests, ce README et ses captures.
 
-Le rôle humain a été de décrire les besoins, de créer les applis Spotify et Last.fm, de tester le site et de valider chaque étape.
+Le rôle humain a été de décrire les besoins, de créer les applis Spotify et Last.fm (abandonné depuis), de tester le site et de valider chaque étape.
 
 ## 🗺️ Feuille de route
 
 - [x] Connexion Spotify
 - [x] Lecture de tes goûts et questions de départ
-- [x] Boucle j'aime / j'aime pas avec Last.fm, lecteur intégré, playlists
+- [x] Boucle j'aime / j'aime pas, lecteur intégré, playlists
 - [x] Recommandations par style
 - [x] Image Docker
 - [ ] Lecture automatique désactivable
@@ -235,4 +234,4 @@ Le rôle humain a été de décrire les besoins, de créer les applis Spotify et
 
 ---
 
-<div align="center"><sub>Projet perso, non affilié à Spotify ni à Last.fm.</sub></div>
+<div align="center"><sub>Projet perso, non affilié à Spotify ni à Deezer.</sub></div>

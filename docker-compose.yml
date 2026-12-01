@@ -4,7 +4,7 @@ services:
     build: .
     image: spotify-reco:latest
     container_name: spotify-reco
-    # Clés Spotify / Last.fm lues au lancement, jamais copiées dans l'image
+    # Clés Spotify lues au lancement, jamais copiées dans l'image
     env_file: .env.local
     # 127.0.0.1:3000 uniquement (pas exposé sur le réseau) ; Spotify n'accepte que cette adresse de retour
     ports:

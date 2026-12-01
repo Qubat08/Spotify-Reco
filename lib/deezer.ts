@@ -1,0 +1,166 @@
+// Source des découvertes : API publique Deezer (gratuite, sans clé).
+// Artistes similaires, titres phares, radio d'un artiste, genres, playlists par style.
+// (Last.fm a été abandonné le 01/12/2026 : sa clé gratuite est refusée, « Pro Required ».)
+// Limite Deezer : 50 requêtes / 5 s par adresse IP. On s'impose 40 / 5 s (budget glissant : au-delà on patiente),
+// 6 requêtes en parallèle au plus, et en cas de « quota dépassé » une pause commune de 5 s avant de réessayer.
+// Cache mémoire : 24 h pour ce qui ne bouge pas (id d'artiste, genres d'album), 1 h pour le reste.
+import { debug, warn } from "./log";
+
+const API = "https://api.deezer.com/";
+const TTL = 60 * 60 * 1000;
+const LONG_TTL = 24 * 60 * 60 * 1000;
+const MAX_CACHE = 5000;
+const BUDGET = { windowMs: 5000, max: 40 };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+type St = { cache: Map<string, { at: number; ttl: number; data: unknown }>; inFlight: number; waiters: (() => void)[]; times: number[]; pauseUntil: number;
+  stats: { calls: number; cacheHits: number; errors: number; quotaHits: number; budgetWaits: number } };
+const G = globalThis as unknown as { __deezer?: St };
+const st: St = G.__deezer ?? (G.__deezer = { cache: new Map(), inFlight: 0, waiters: [], times: [], pauseUntil: 0,
+  stats: { calls: 0, cacheHits: 0, errors: 0, quotaHits: 0, budgetWaits: 0 } });
+
+export const deezerStats = () => {
+  const now = Date.now();
+  return { ...st.stats, last5s: st.times.filter((t) => now - t < BUDGET.windowMs).length, cached: st.cache.size,
+    pause: st.pauseUntil > now ? `${Math.ceil((st.pauseUntil - now) / 1000)} s` : null };
+};
+export const recoSource = () => ({ source: "deezer" as const, deezer: deezerStats() });
+
+// Attend une place dans le budget (et la fin d'une éventuelle pause « quota »).
+async function takeBudget() {
+  for (;;) {
+    const now = Date.now();
+    st.times = st.times.filter((t) => now - t < BUDGET.windowMs);
+    const wait = Math.max(st.pauseUntil - now, st.times.length < BUDGET.max ? 0 : st.times[0] + BUDGET.windowMs - now);
+    if (wait <= 0) { st.times.push(now); return; }
+    st.stats.budgetWaits++;
+    await sleep(wait + 20);
+  }
+}
+
+async function call<T>(path: string): Promise<T | null> {
+  const hit = st.cache.get(path);
+  if (hit && Date.now() - hit.at < hit.ttl) { st.stats.cacheHits++; return hit.data as T; }
+  while (st.inFlight >= 6) await new Promise<void>((r) => st.waiters.push(r));
+  st.inFlight++;
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await takeBudget();
+      st.stats.calls++;
+      const res = await fetch(API + path, { cache: "no-store", headers: { "Accept-Language": "en" } });
+      if (!res.ok) { st.stats.errors++; warn("deezer", `${path} → HTTP ${res.status}`); return null; }
+      const data = await res.json();
+      if (data?.error) {
+        if (data.error.code === 4) { // quota dépassé : pause commune à toutes les requêtes, puis nouvel essai
+          st.stats.quotaHits++;
+          if (st.pauseUntil < Date.now()) warn("deezer", `quota dépassé (${st.times.length} appels sur 5 s) : pause de 5 s`);
+          st.pauseUntil = Math.max(st.pauseUntil, Date.now() + 5000);
+          continue;
+        }
+        st.stats.errors++;
+        warn("deezer", `${path} → ${data.error.type ?? ""} ${data.error.message ?? ""}`);
+        return null;
+      }
+      const ttl = /^search\/artist|^album\//.test(path) ? LONG_TTL : TTL;
+      if (st.cache.size >= MAX_CACHE) st.cache.delete(st.cache.keys().next().value!);
+      st.cache.set(path, { at: Date.now(), ttl, data });
+      return data as T;
+    }
+    st.stats.errors++;
+    warn("deezer", `${path} → abandon après plusieurs « quota dépassé »`);
+    return null;
+  } catch (e) {
+    st.stats.errors++;
+    warn("deezer", `${path} → erreur réseau :`, e instanceof Error ? e.message : e);
+    return null;
+  } finally {
+    st.inFlight--;
+    st.waiters.shift()?.();
+  }
+}
+
+type DzArtist = { id: number; name: string };
+type DzTrack = { title: string; title_short?: string; artist: DzArtist; album?: { id: number } };
+const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const title = (t: DzTrack) => t.title_short || t.title;
+const asTrack = (t: DzTrack) => ({ name: title(t), artist: t.artist.name });
+const q = encodeURIComponent;
+
+async function artistId(name: string): Promise<number | null> {
+  const d = await call<{ data?: DzArtist[] }>(`search/artist?q=${q(name)}&limit=5`);
+  const list = d?.data ?? [];
+  const want = norm(name);
+  return (list.find((a) => norm(a.name) === want) ?? list[0])?.id ?? null;
+}
+
+export async function similarArtists(artist: string, limit = 15): Promise<{ name: string; match: number }[]> {
+  const id = await artistId(artist);
+  if (!id) return [];
+  const d = await call<{ data?: DzArtist[] }>(`artist/${id}/related?limit=${limit}`);
+  const list = d?.data ?? [];
+  return list.map((a, i) => ({ name: a.name, match: Math.round((1 - i / Math.max(list.length, 1)) * 100) / 100 }));
+}
+
+export async function artistTopTracks(artist: string, limit = 5) {
+  const id = await artistId(artist);
+  if (!id) return [];
+  const d = await call<{ data?: DzTrack[] }>(`artist/${id}/top?limit=${limit}`);
+  return (d?.data ?? []).map(asTrack);
+}
+
+// « Titres similaires » : la radio Deezer de l'artiste (titres du même univers), sans ses propres titres.
+export async function similarTracks(artist: string, _track: string, limit = 30) {
+  const id = await artistId(artist);
+  if (!id) return [];
+  const d = await call<{ data?: DzTrack[] }>(`artist/${id}/radio?limit=${Math.min(limit + 10, 50)}`);
+  const list = (d?.data ?? []).filter((t) => t.artist.id !== id).slice(0, limit);
+  return list.map((t, i) => ({ ...asTrack(t), match: Math.round((1 - i / Math.max(list.length, 1)) * 100) / 100 }));
+}
+
+// Tags d'un artiste : genres Deezer des albums de ses titres phares (ex. « rap/hip hop » → rap, hip hop).
+export async function artistTags(artist: string): Promise<string[]> {
+  const id = await artistId(artist);
+  if (!id) return [];
+  // Le titre n°1 suffit (1 album = 1 appel) : on ménage le quota Deezer.
+  const top = await call<{ data?: DzTrack[] }>(`artist/${id}/top?limit=5`);
+  const albums = [...new Set((top?.data ?? []).map((t) => t.album?.id).filter(Boolean))].slice(0, 1);
+  const genres = (await Promise.all(albums.map((a) => call<{ genres?: { data?: { name: string }[] } }>(`album/${a}`))))
+    .flatMap((al) => al?.genres?.data ?? []).map((g) => g.name.toLowerCase());
+  const out = new Set<string>();
+  for (const g of genres) {
+    out.add(g);
+    for (const part of g.split(/\s*[/&,]\s*/)) if (part) out.add(part.trim());
+    if (g.includes("electro") || g === "dance") out.add("electronic");
+  }
+  return [...out];
+}
+
+// Un « tag » = des playlists Deezer qui portent ce nom ; page n = n-ième playlist trouvée.
+async function tagPlaylistTracks(tag: string, limit: number, page: number): Promise<DzTrack[]> {
+  const d = await call<{ data?: { id: number; nb_tracks?: number }[] }>(`search/playlist?q=${q(tag)}&limit=10`);
+  const lists = (d?.data ?? []).filter((p) => (p.nb_tracks ?? 0) >= 10);
+  const pl = lists[(page - 1) % Math.max(lists.length, 1)];
+  if (!pl) return [];
+  const t = await call<{ data?: DzTrack[] }>(`playlist/${pl.id}/tracks?limit=${Math.min(limit, 100)}`);
+  return t?.data ?? [];
+}
+
+export async function tagTopTracks(tag: string, limit = 50, page = 1) {
+  return (await tagPlaylistTracks(tag, limit, page)).map(asTrack);
+}
+
+export async function tagTopArtists(tag: string, limit = 50, page = 1): Promise<string[]> {
+  const tracks = await tagPlaylistTracks(tag, 100, page);
+  return [...new Set(tracks.map((t) => t.artist.name))].slice(0, limit);
+}
+
+export async function tagSimilar(_tag: string): Promise<string[]> {
+  return []; // Deezer n'a pas d'équivalent : pas de style voisin
+}
+
+export async function tagInfo(tag: string): Promise<{ name: string; reach: number } | null> {
+  const d = await call<{ data?: unknown[]; total?: number }>(`search/playlist?q=${q(tag)}&limit=1`);
+  if (!d?.data?.length) return null;
+  debug("deezer", `style « ${tag} » : ${d.total ?? 0} playlists`);
+  return { name: tag, reach: d.total ?? d.data.length };
+}

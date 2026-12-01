@@ -1,6 +1,6 @@
-// Vérifie qu'un style tapé librement existe sur Last.fm et propose des styles voisins.
+// Vérifie qu'un style tapé librement existe (des playlists Deezer portent ce nom).
 import { NextRequest, NextResponse } from "next/server";
-import { tagInfo, tagSimilar, tagTopTracks } from "@/lib/lastfm";
+import { tagInfo, tagSimilar, tagTopTracks } from "@/lib/deezer";
 
 export const dynamic = "force-dynamic";
 

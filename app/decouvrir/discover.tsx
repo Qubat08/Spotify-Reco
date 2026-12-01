@@ -10,6 +10,21 @@ import Picker, { addTo, loadLastTarget, resultText, type AddResult, type LastTar
 const STYLE_KEY = "spotifyReco.style";
 const CUSTOM_KEY = "spotifyReco.customStyles";
 const load = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+// Logs de debug dans la console du navigateur (F12). Pour les couper : localStorage.setItem("spotifyReco.debug", "0").
+const dlog = (...a: unknown[]) => { try { if (localStorage.getItem("spotifyReco.debug") === "0") return; } catch { /* ignoré */ } console.info("%c[Découvrir]", "color:#1db954;font-weight:bold", ...a); };
+// fetch + JSON avec logs (adresse, statut HTTP, durée, réponse résumée).
+async function apiJson(url: string, init?: RequestInit) {
+  const t0 = performance.now();
+  dlog(`→ ${init?.method ?? "GET"} ${url}`);
+  let res: Response;
+  try { res = await fetch(url, init); }
+  catch (e) { console.error("[Découvrir] requête impossible", url, e); throw e; }
+  const d = await res.json().catch((e) => { console.error("[Découvrir] réponse non JSON", url, res.status, e); throw e; });
+  const ms = Math.round(performance.now() - t0);
+  const summary = d.reco ? `« ${d.reco.artist} — ${d.reco.name} » (${d.reco.why})` : d.retryAfter ? `pause ${d.retryAfter} s` : d.error ? `erreur : ${d.error}` : d.reco === null ? "aucun titre" : "ok";
+  (res.ok ? dlog : console.warn)(`← ${res.status} ${url} en ${ms} ms : ${summary}${d.source ? ` [source : ${d.source}]` : ""}`, d);
+  return d;
+}
 const save = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* stockage indisponible */ } };
 
 type Props = {
@@ -73,15 +88,15 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
   }, []);
 
   const loadFirst = useCallback((s: string | null) => {
-    if (longPause > Date.now()) { setLoading(false); return; } // aucune demande pendant la pause
+    if (longPause > Date.now()) { dlog(`pause Spotify jusqu'à ${new Date(longPause).toLocaleTimeString()} : aucune demande`); setLoading(false); return; } // aucune demande pendant la pause
     const id = ++requestId.current;
     if (retryRef.current) { clearInterval(retryRef.current); retryRef.current = null; setPause(null); }
     setLoading(true); setError(null); setReco(null);
-    fetch(`/api/reco/next${s ? `?style=${encodeURIComponent(s)}` : ""}`).then((r) => r.json()).then((d) => {
+    apiJson(`/api/reco/next${s ? `?style=${encodeURIComponent(s)}` : ""}`).then((d) => {
       if (id !== requestId.current) return;
       if (d.retryAfter) waitAndRetry(d.retryAfter);
       else if (d.error) setError(d.error); else show(d.reco);
-    }).catch(() => { if (id === requestId.current) setError("Impossible de charger les découvertes."); })
+    }).catch((e) => { console.error("[Découvrir] chargement impossible", e); if (id === requestId.current) setError("Impossible de charger les découvertes."); })
       .finally(() => { if (id === requestId.current) setLoading(false); });
   }, [show, waitAndRetry, longPause]);
   loadRef.current = loadFirst;
@@ -93,6 +108,7 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
     started.current = true;
     try { setCustom(JSON.parse(load(CUSTOM_KEY) ?? "[]")); } catch { /* ignoré */ }
     const s = initialStyle ?? load(STYLE_KEY);
+    dlog(`démarrage : style=${s || "(pour toi)"}, coups de cœur=${initialLikes.length}, pause Spotify=${pausedUntil > Date.now() ? new Date(pausedUntil).toLocaleTimeString() : "aucune"}`);
     setStyle(s || null);
     loadFirst(s || null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -114,14 +130,15 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
     if (!q) return;
     setTagCheck({ busy: true, msg: null, similar: [] });
     try {
-      const r = await fetch(`/api/reco/tag?q=${encodeURIComponent(q)}`).then((r) => r.json());
-      if (!r.ok) { setTagCheck({ busy: false, msg: `Style inconnu sur Last.fm : « ${q} ».`, similar: r.similar ?? [] }); return; }
+      const r = await apiJson(`/api/reco/tag?q=${encodeURIComponent(q)}`);
+      if (!r.ok) { setTagCheck({ busy: false, msg: `Style introuvable sur Deezer : « ${q} ».`, similar: r.similar ?? [] }); return; }
       const name = q.toLowerCase();
       const next = [name, ...custom.filter((c) => c !== name)].slice(0, 6);
       setCustom(next); save(CUSTOM_KEY, JSON.stringify(next));
       setTyped("");
       chooseStyle(name);
-    } catch {
+    } catch (e) {
+      console.error("[Découvrir] vérification du style impossible", e);
       setTagCheck({ busy: false, msg: "Vérification impossible, réessaie.", similar: [] });
     }
   }
@@ -142,14 +159,15 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
     const wait = new Promise((r) => setTimeout(r, 260));
     try {
       const [res] = await Promise.all([
-        fetch("/api/reco/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ track: reco, liked, style: styleRef.current }) }).then((r) => r.json()),
+        apiJson("/api/reco/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ track: reco, liked, style: styleRef.current }) }),
         wait,
       ]);
       if (id !== requestId.current) return; // le style a changé entre-temps
       if (res.retryAfter) waitAndRetry(res.retryAfter); // ta réponse est enregistrée ; la suite arrive après la pause
       else if (res.error) setError(res.error); else { setError(null); show(res.reco); }
-    } catch {
+    } catch (e) {
+      console.error("[Découvrir] réponse non envoyée", e);
       setError("Connexion perdue, réessaie.");
       setAnim("in");
     } finally {
@@ -272,7 +290,7 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
       </section>
 
       <section className="discover-stage">
-        {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">{slow ? "Je ménage Spotify, encore un instant…" : `Je cherche des titres ${style ? `« ${style} » ` : ""}pour toi sur Last.fm…`}</p></div>}
+        {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">{slow ? "Je ménage Spotify, encore un instant…" : `Je cherche des titres ${style ? `« ${style} » ` : ""}pour toi sur Deezer…`}</p></div>}
         {longPause > 0 && (
           <div className="card pause-card">
             <h2>Spotify a mis le site en pause ☕</h2>
