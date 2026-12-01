@@ -1,5 +1,8 @@
 "use client";
-// Boucle de découverte : une carte à la fois, « j'aime / j'aime pas / passer », lecture automatique.
+// Boucle de découverte : une carte à la fois, « j'aime / j'aime pas / passer ».
+// Chaque carte joue l'extrait Deezer de 30 s (aucun appel Spotify) ; « Écouter en entier », « J'aime » et
+// l'ajout à une playlist cherchent le titre sur Spotify à ce moment-là. Introuvable → carte écartée.
+// Lecture automatique des cartes : désactivable (réglage gardé dans le navigateur).
 // Deux modes : « Pour toi » (tes goûts en général) ou un style précis (pastille ou texte libre).
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Reco } from "@/lib/reco";
@@ -10,6 +13,9 @@ import Picker, { addTo, loadLastTarget, resultText, type AddResult, type LastTar
 const STYLE_KEY = "spotifyReco.style";
 const CUSTOM_KEY = "spotifyReco.customStyles";
 const PLAYLIST_KEY = "spotifyReco.playlist"; // mode « Enrichis ma playlist » : { id, name }
+const AUTOPLAY_KEY = "spotifyReco.autoplay"; // "0" = ne pas lancer l'écoute de chaque nouvelle carte
+const isDeezerOnly = (r: Reco) => r.id.startsWith("dz:");
+const sameCard = (a: { id: string; dz?: number } | null, b: Reco) => !!a && (a.id === b.id || (!!b.dz && a.dz === b.dz));
 type Pl = { id: string; name: string };
 const load = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 // Logs de debug dans la console du navigateur (F12). Pour les couper : localStorage.setItem("spotifyReco.debug", "0").
@@ -38,12 +44,20 @@ type Props = {
 };
 
 export default function Discover({ initialLikes, styles, initialStyle, initialPlaylist, pausedUntil }: Props) {
-  const { current, playing, play } = usePlayer();
+  const { current, playing, play, playPreview, pause: pausePlayer } = usePlayer();
+  const [autoplay, setAutoplay] = useState(true);
+  const autoplayRef = useRef(true);
+  autoplayRef.current = autoplay;
+  const [flash, setFlash] = useState<string | null>(null); // message bref au-dessus de la carte (titre introuvable…)
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showFlash = (m: string) => { setFlash(m); if (flashTimer.current) clearTimeout(flashTimer.current); flashTimer.current = setTimeout(() => setFlash(null), 6000); };
   const [style, setStyle] = useState<string | null>(initialStyle);
   const [custom, setCustom] = useState<string[]>([]);
   const [typed, setTyped] = useState("");
   const [tagCheck, setTagCheck] = useState<{ busy: boolean; msg: string | null; similar: string[] }>({ busy: false, msg: null, similar: [] });
   const [reco, setReco] = useState<Reco | null>(null);
+  const recoRef = useRef<Reco | null>(null);
+  recoRef.current = reco;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [anim, setAnim] = useState<"" | "out-left" | "out-right" | "out-down" | "in">("in");
@@ -53,6 +67,8 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
   const [lastTarget, setLastTarget] = useState<LastTarget | null>(null);
   const [picker, setPicker] = useState<{ tracks?: Reco[]; title: string } | null>(null);
   const [addState, setAddState] = useState<{ busy: boolean; msg: string | null; url: string | null; reconnect?: boolean }>({ busy: false, msg: null, url: null });
+  const currentRef = useRef<{ id: string; dz?: number } | null>(null);
+  currentRef.current = current as { id: string; dz?: number } | null;
   const pickerOpen = useRef(false);
   pickerOpen.current = !!picker;
   const interacted = useRef(false); // le navigateur n'autorise le son qu'après un premier clic
@@ -70,11 +86,17 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
   const [undo, setUndo] = useState<{ t: Reco; index: number; fromPlaylist: boolean } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Écoute par défaut d'une carte : l'extrait Deezer (sinon le titre Spotify s'il est déjà connu).
+  const listenTo = useCallback((r: Reco) => {
+    if (r.preview) playPreview(r);
+    else if (!isDeezerOnly(r)) play(r, [r]);
+  }, [play, playPreview]);
+
   const show = useCallback((r: Reco | null) => {
     setReco(r);
     setAnim("in");
-    if (r && interacted.current) play(r, [r]);
-  }, [play]);
+    if (r && interacted.current && autoplayRef.current) listenTo(r);
+  }, [listenTo]);
 
   // Spotify demande une pause (trop de requêtes) : compte à rebours puis nouvel essai automatique.
   const [pause, setPause] = useState<number | null>(null);
@@ -119,6 +141,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     if (started.current) return;
     started.current = true;
     try { setCustom(JSON.parse(load(CUSTOM_KEY) ?? "[]")); } catch { /* ignoré */ }
+    if (load(AUTOPLAY_KEY) === "0") { setAutoplay(false); autoplayRef.current = false; }
     // Playlist de l'adresse (ou la dernière enrichie si aucun style n'est demandé)
     let savedPl: Pl | null = null;
     try { savedPl = JSON.parse(load(PLAYLIST_KEY) ?? "null"); } catch { /* ignoré */ }
@@ -172,8 +195,10 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
   async function addToCurrentPlaylist() {
     const pl = playlistRef.current;
     if (!reco || !pl) return;
+    const t = await ensureSpotify(reco);
+    if (!t) return;
     setCardMsg("Ajout…");
-    try { const r = await addTo({ id: pl.id }, [reco]); setLastTarget(r.target); setCardMsg(resultText(r)); }
+    try { const r = await addTo({ id: pl.id }, [t]); setLastTarget(r.target); setCardMsg(resultText(r)); }
     catch (e) { setCardMsg(`Erreur : ${(e as Error).message}`); }
   }
 
@@ -202,13 +227,16 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     if (style === c) chooseStyle(null);
   };
 
-  const answer = useCallback(async (liked: boolean | null) => {
+  const answer = useCallback(async (liked: boolean | null, track?: Reco) => {
+    const reco = track ?? recoRef.current;
     if (!reco || busy.current) return;
     busy.current = true;
     interacted.current = true;
     const id = requestId.current;
     setCardMsg(null);
     setAnim(liked === true ? "out-right" : liked === false ? "out-left" : "out-down");
+    // Lecture auto coupée : on n'enchaîne pas, on arrête l'écoute de la carte qu'on quitte.
+    if (!autoplayRef.current && sameCard(currentRef.current, reco)) pausePlayer();
     if (liked) { setLikes((l) => [reco, ...l.filter((x) => x.id !== reco.id)]); setSessionLikes((n) => n + 1); }
     const wait = new Promise((r) => setTimeout(r, 260));
     try {
@@ -218,6 +246,14 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
         wait,
       ]);
       if (id !== requestId.current) return; // le style a changé entre-temps
+      if (liked && (res.notFound || res.keep)) { setLikes((l) => l.filter((x) => x.id !== reco.id)); setSessionLikes((n) => Math.max(0, n - 1)); }
+      if (res.keep) { // « J'aime » non enregistré : la recherche Spotify est en pause, la carte reste
+        setAnim("in");
+        setCardMsg(`Spotify demande une pause : réessaie « J'aime » dans ${res.retryAfter ?? "quelques"} s.`);
+        return;
+      }
+      if (res.notFound) showFlash(`« ${reco.name} » est introuvable sur Spotify : je l'ai écarté.`);
+      if (liked && res.liked) { const t = res.liked as Reco; setLikes((l) => [t, ...l.filter((x) => x.id !== reco.id && x.id !== t.id)]); }
       if (res.retryAfter) waitAndRetry(res.retryAfter); // ta réponse est enregistrée ; la suite arrive après la pause
       else if (res.error) setError(res.error); else { setError(null); show(res.reco); }
     } catch (e) {
@@ -227,9 +263,48 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     } finally {
       busy.current = false;
     }
-  }, [reco, show]);
+  }, [show, pausePlayer, waitAndRetry]);
 
-  const listen = () => { if (reco) { interacted.current = true; play(reco, [reco]); } };
+  // Retrouve la carte sur Spotify (une recherche au plus, gardée en cache côté serveur).
+  // Introuvable → la carte est écartée et on passe à la suivante. null si rien à faire.
+  async function ensureSpotify(r: Reco): Promise<Reco | null> {
+    if (!isDeezerOnly(r)) return r;
+    setCardMsg("Je cherche ce titre sur Spotify…");
+    try {
+      const d = await apiJson("/api/reco/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ track: r }) });
+      if (d.retryAfter) { setCardMsg(`Spotify demande une pause : réessaie dans ${d.retryAfter} s.`); return null; }
+      if (d.error) { setCardMsg(`Erreur : ${d.error}`); return null; }
+      if (d.notFound) {
+        setCardMsg(null);
+        showFlash(`« ${r.name} » est introuvable sur Spotify : je passe au suivant.`);
+        answer(null, r);
+        return null;
+      }
+      const t = { ...(d.reco as Reco), why: r.why };
+      setCardMsg(null);
+      setReco((cur) => (cur && sameCard(cur, r) ? t : cur));
+      return t;
+    } catch { setCardMsg("Recherche Spotify impossible, réessaie."); return null; }
+  }
+
+  const listen = () => { if (reco) { interacted.current = true; listenTo(reco); } };
+  const listenFull = async () => {
+    if (!reco) return;
+    interacted.current = true;
+    const t = await ensureSpotify(reco);
+    if (t) play(t, [t]);
+  };
+  const openPicker = async () => {
+    if (!reco) return;
+    const t = await ensureSpotify(reco);
+    if (t) setPicker({ tracks: [t], title: `Ajouter « ${t.name} » à…` });
+  };
+  const toggleAutoplay = () => {
+    const v = !autoplay;
+    setAutoplay(v); autoplayRef.current = v;
+    save(AUTOPLAY_KEY, v ? "1" : "0");
+    dlog(`lecture automatique ${v ? "activée" : "désactivée"}`);
+  };
 
   // Raccourcis clavier : ← j'aime pas, → j'aime, ↓ passer, espace lecture/pause.
   // Écoutés en phase de capture pour passer avant les curseurs et boutons du lecteur (qui gardaient
@@ -303,7 +378,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     }
   }
 
-  const isPlaying = reco && current?.id === reco.id && playing;
+  const isPlaying = !!reco && sameCard(current as { id: string; dz?: number } | null, reco) && playing;
   const presetLower = styles.map((s) => s.toLowerCase());
   const customChips = custom.filter((c) => !presetLower.includes(c));
   // Style venu de l'adresse ou de l'accueil (ex. un genre Spotify) qui n'est dans aucune liste : on l'affiche aussi.
@@ -365,6 +440,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
       </section>
 
       <section className="discover-stage">
+        {flash && <p className="tag-msg flash" role="status">{flash}</p>}
         {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">{slow ? "Je ménage Spotify, encore un instant…" : `Je cherche des titres ${style ? `« ${style} » ` : ""}pour toi sur Deezer…`}</p></div>}
         {longPause > 0 && (
           <div className="card pause-card">
@@ -382,21 +458,23 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
         {!loading && error && <div className="card"><p className="error">{error}</p></div>}
         {!loading && !error && !reco && pause === null && !longPause && <div className="card"><p>Plus de propositions pour le moment{playlist ? " pour cette playlist" : style ? " dans ce style" : ""}. Essaie un autre style ou reviens plus tard.</p></div>}
         {!loading && reco && (
-          <div className={`disc-card ${anim}`} key={reco.id}>
+          <div className={`disc-card ${anim}`} key={reco.dz ?? reco.id}>
             <div className="disc-cover-wrap" onClick={listen}>
               {reco.image ? <img className="disc-cover" src={reco.image} alt="" /> : <div className="disc-cover" />}
-              <button className="disc-play" aria-label={isPlaying ? "Pause" : "Écouter"}>{isPlaying ? "❚❚" : "▶"}</button>
+              <button className="disc-play" aria-label={isPlaying ? "Pause" : reco.preview ? "Écouter l'extrait" : "Écouter"}>{isPlaying ? "❚❚" : "▶"}</button>
+              {reco.preview && <span className="disc-badge">extrait 30 s</span>}
             </div>
             <div className="disc-info">
               <span className="why">{reco.why}</span>
               <h2 className="disc-title">{reco.name}</h2>
               <p className="disc-artist">{reco.artist}</p>
               <div className="disc-links">
-                <a className="disc-open" href={appUri(reco.url)} title="Ouvrir dans l'application Spotify">Ouvrir dans Spotify ↗</a>
+                <button className="full-btn" onClick={listenFull} title={isDeezerOnly(reco) ? "Cherche le titre sur Spotify et le joue en entier" : "Jouer le titre en entier avec Spotify"}>🎧 Écouter en entier</button>
+                <a className="disc-open" href={appUri(reco.url)} title={isDeezerOnly(reco) ? "Chercher ce titre dans l'application Spotify" : "Ouvrir dans l'application Spotify"}>Ouvrir dans Spotify ↗</a>
                 <a className="disc-open" href={reco.url} target="_blank" rel="noreferrer" title="Ouvrir sur open.spotify.com">version web</a>
                 {playlist
                   ? <button className="disc-open link-plain" onClick={addToCurrentPlaylist}>＋ Ajouter à « {playlist.name} »</button>
-                  : <button className="disc-open link-plain" onClick={() => setPicker({ tracks: [reco], title: `Ajouter « ${reco.name} » à…` })}>＋ Ajouter à une playlist</button>}
+                  : <button className="disc-open link-plain" onClick={openPicker}>＋ Ajouter à une playlist</button>}
               </div>
               {cardMsg && <p className="muted card-msg">{cardMsg}</p>}
             </div>
@@ -407,6 +485,13 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
             </div>
             <p className="kbd-hint">Clavier : <kbd>←</kbd> j&apos;aime pas · <kbd>→</kbd> j&apos;aime · <kbd>↓</kbd> passer · <kbd>espace</kbd> écouter</p>
           </div>
+        )}
+        {!loading && (
+          <label className="autoplay-toggle" title="Lancer l'écoute de chaque nouvelle carte automatiquement">
+            <input type="checkbox" checked={autoplay} onChange={toggleAutoplay} />
+            <span className="switch" aria-hidden />
+            Lecture automatique des cartes
+          </label>
         )}
         {sessionLikes > 0 && <div className="session-count">♥ {sessionLikes} coup{sessionLikes > 1 ? "s" : ""} de cœur cette session</div>}
       </section>
