@@ -283,6 +283,8 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
   }
 
   useEffect(() => { setLastTarget(loadLastTarget()); }, []);
+  // Mode playlist : le bouton « Ajouter à… » des coups de cœur vise la playlist enrichie.
+  useEffect(() => { if (playlist) setLastTarget({ id: playlist.id, name: playlist.name }); }, [playlist]);
 
   const added = (r: AddResult) => {
     setPicker(null);
