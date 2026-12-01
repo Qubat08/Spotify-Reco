@@ -4,6 +4,8 @@ import { getAccessToken } from "@/lib/session";
 import { nextReco, type Reco } from "@/lib/reco";
 import { updateFeedback } from "@/lib/feedback";
 import { RateLimitError } from "@/lib/spotify";
+import { recoSource } from "@/lib/lastfm";
+import { debug, warn } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +16,8 @@ export async function POST(req: NextRequest) {
   const t = body?.track;
   if (!body || !t?.id || typeof t.name !== "string") return NextResponse.json({ error: "titre manquant" }, { status: 400 });
 
+  const t0 = Date.now();
+  debug("api", `POST /api/reco/feedback « ${t.artist} — ${t.name} » → ${body.liked === true ? "j'aime" : body.liked === false ? "j'aime pas" : "passer"}`);
   const style = typeof body.style === "string" && body.style.trim() ? body.style.trim().slice(0, 60) : undefined;
   let likes = 0;
   if (typeof body.liked === "boolean") { // null = « passer » : rien n'est enregistré
@@ -27,9 +31,13 @@ export async function POST(req: NextRequest) {
     likes = f.answers.filter((a) => a.liked).length;
   }
   try {
-    return NextResponse.json({ reco: await nextReco(token, style), likes });
+    const reco = await nextReco(token, style);
+    const { source, lastfmError } = recoSource();
+    debug("api", `/api/reco/feedback → ${reco ? "1 titre" : "aucun titre"} via ${source} (${Date.now() - t0} ms)`);
+    return NextResponse.json({ reco, likes, source, lastfmError });
   } catch (e) {
-    if (e instanceof RateLimitError) return NextResponse.json({ error: e.message, retryAfter: e.retryAfter, likes }, { status: 429 });
+    if (e instanceof RateLimitError) { warn("api", `/api/reco/feedback → pause Spotify ${e.retryAfter} s`); return NextResponse.json({ error: e.message, retryAfter: e.retryAfter, likes }, { status: 429 }); }
+    console.error("[api] /api/reco/feedback → erreur :", e instanceof Error ? e.stack ?? e.message : e);
     return NextResponse.json({ error: String(e) }, { status: 500 });
   }
 }

@@ -6,7 +6,8 @@ import { readTaste, fmt, type Taste, type TasteTrack, type Track } from "./taste
 import { readProfile } from "./profile";
 import { readFeedback, updateFeedback, liked, norm, trackKey } from "./feedback";
 import { readLibrary, type Library } from "./library";
-import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar } from "./lastfm";
+import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar, recoSource } from "./lastfm";
+import { debug, warn } from "./log";
 
 export type Reco = TasteTrack & { why: string };
 
@@ -47,9 +48,11 @@ export async function resolveOnSpotify(c: Candidate, token: string): Promise<Rec
     const hit = r.tracks.items.find((t) => t.artists.some((a) => same(norm(a.name)))) ?? null;
     const track = hit ? fmt(hit) : null;
     storeSearch(c.artist, c.name, track);
+    debug("reco", `recherche Spotify « ${c.artist} — ${c.name} » → ${track ? `trouvé (${track.id})` : `introuvable (${r.tracks.items.length} résultat(s) sans le bon artiste)`}`);
     return track ? { ...track, why: c.why } : null;
   } catch (e) {
     if (e instanceof RateLimitError) throw e; // recherche en pause : la file se rabat sur les titres déjà connus
+    warn("reco", `recherche Spotify « ${c.artist} — ${c.name} » en échec :`, e instanceof Error ? e.message : e);
     return null;
   }
 }
@@ -210,6 +213,9 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
 
   // On mélange les sources (titres similaires / artistes proches / styles) pour varier les propositions,
   // dans une proportion qui dépend du goût de la découverte.
+  const src = recoSource().source;
+  debug("reco", `candidats ${style ? `style « ${style} »` : "« Pour toi »"} via ${src} : aventure=${adventure}, graines titres=${likedSeeds.length + trackSeeds.length} artistes=${artistSeeds.length} styles=${styleSeeds.length}, ${jobs.length} source(s) interrogée(s)`);
+  const t0 = Date.now();
   const raw = (await Promise.all(jobs)).flat().sort((a, b) => b.score - a.score);
   const byKind: Record<Kind, Candidate[]> = { track: [], artist: [], style: [], near: [], gem: [] };
   for (const c of raw) byKind[c.kind ?? "artist"].push(c);
@@ -243,6 +249,9 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
     allowed = filtered.filter((_, i) => !tags[i].some((t) => bannedTags.some((b) => t === b || t.includes(b))));
   }
 
+  const kinds = Object.entries(raw.reduce<Record<string, number>>((m, c) => { m[c.kind ?? "artist"] = (m[c.kind ?? "artist"] ?? 0) + 1; return m; }, {})).map(([k, n]) => `${k}=${n}`).join(" ");
+  debug("reco", `candidats bruts=${raw.length} (${kinds || "aucun"}) → après filtres (déjà connus/proposés, artistes connus ou rejetés)=${filtered.length} → après styles bannis=${allowed.length} (${Date.now() - t0} ms)`);
+  if (!raw.length) warn("reco", `aucun candidat : la source ${src} n'a rien renvoyé${recoSource().lastfmError ? ` (Last.fm : ${recoSource().lastfmError})` : ""}.`);
   return { list: allowed, knownIds, known };
 }
 
@@ -278,8 +287,8 @@ function fillCandidates(token: string, style?: string): Promise<void> {
   if (!queue.filling) {
     const inQueue = new Set([...queue.cands, ...queue.ready].map((c) => trackKey(c.artist, c.name)));
     queue.filling = candidates(token, 10, inQueue, undefined, style || undefined)
-      .then(({ list }) => { queue.cands.push(...list); })
-      .catch((e) => { console.error("Découvertes :", e instanceof Error ? e.message : e); if (e instanceof RateLimitError) throw e; })
+      .then(({ list }) => { queue.cands.push(...list); debug("reco", `file « ${qKey(style) || "pour toi"} » : +${list.length} candidat(s), total ${queue.cands.length}`); })
+      .catch((e) => { console.error("Découvertes :", e instanceof Error ? e.stack ?? e.message : e); if (e instanceof RateLimitError) throw e; })
       .finally(() => { queue.filling = null; });
   }
   return queue.filling;
@@ -324,6 +333,7 @@ async function resolveOne(token: string, style?: string): Promise<Reco | null> {
     catch (e) { if (e instanceof RateLimitError) { paused = e; queue.cands.unshift(c); continue; } }
     if (r && stillNew(r, lib, answered, proposed)) return r;
   }
+  debug("reco", `aucun titre trouvé (recherches=${searches}, recharges=${refills}, candidats restants=${queue.cands.length}${paused ? ", recherche Spotify en pause" : ""})`);
   if (paused) throw paused; // plus rien en cache et la recherche est en pause : on prévient
   return null;
 }
@@ -334,7 +344,7 @@ function prefetch(token: string, style?: string) {
   if (queue.resolving || queue.ready.length >= 1) return;
   queue.resolving = resolveOne(token, style)
     .then((r) => { if (r) queue.ready.push(r); })
-    .catch(() => {})
+    .catch((e) => debug("reco", "préchargement interrompu :", e instanceof Error ? e.message : e))
     .finally(() => { queue.resolving = null; });
 }
 
@@ -348,6 +358,7 @@ export async function nextReco(token: string, style?: string): Promise<Reco | nu
   let r: Reco | null = null;
   while (queue.ready.length && !r) { const c = queue.ready.shift()!; if (stillNew(c, lib, answered, proposed)) r = c; }
   if (!r) r = await resolveOne(token, style);
+  debug("reco", `prochain titre ${style ? `(style « ${style} »)` : "(pour toi)"} → ${r ? `« ${r.artist} — ${r.name} » [${r.why}]` : "aucun"} ; file : ${queue.cands.length} candidat(s), ${queue.ready.length} prêt(s)`);
   if (r) await updateFeedback((f) => { f.proposed = [trackKey(r.artist, r.name), ...f.proposed].slice(0, 2000); });
   prefetch(token, style);
   if (queue.cands.length < 4) void fillCandidates(token, style).catch(() => {});
