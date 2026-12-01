@@ -4,8 +4,9 @@ import { readMe } from "./taste";
 import { readFileSync, promises as fsp } from "fs";
 import nodePath from "path";
 import { readFeedback, updateFeedback, liked, trackKey } from "./feedback";
-import { readLibrary, playlistTracks, rememberInLibrary, forgetLibrary, type Library } from "./library";
+import { readLibrary, rememberInLibrary, forgetLibrary, type Library } from "./library";
 import { api, addItems, createPlaylist, spotifyError } from "./playlist";
+import { readPlaylistSeed, rememberInSeed } from "./playlistSeed";
 
 export type Target = { id: string; name: string; image: string | null; count: number | null; kind: "liked" | "playlist" };
 export type AddTrack = { id: string; name: string; artist: string };
@@ -80,7 +81,14 @@ export async function addToTarget(token: string, target: { id?: string; newName?
   // Ce qui s'y trouve déjà (par id et par « artiste + titre », pour ignorer les autres versions du même morceau)
   let present: Library;
   if (id === "liked") present = await readLibrary(token, fb.playlistId);
-  else { present = { ids: new Set(), keys: new Set() }; if (!target.newName) await playlistTracks(token, id, present); }
+  else {
+    present = { ids: new Set(), keys: new Set() };
+    if (!target.newName) {
+      // Contenu de la playlist depuis le cache partagé avec le mode « Enrichis ma playlist » (relu seulement s'il a changé).
+      const seed = await readPlaylistSeed(token, id);
+      for (const t of seed.tracks) { if (t.id) present.ids.add(t.id); present.keys.add(trackKey(t.artist, t.name)); }
+    }
+  }
   const seen = new Set<string>();
   const toAdd = list.filter((t) => {
     const k = trackKey(t.artist, t.name);
@@ -96,6 +104,7 @@ export async function addToTarget(token: string, target: { id?: string; newName?
     } else {
       try { await addItems(token, id, toAdd.map((t) => `spotify:track:${t.id}`)); }
       catch (e) { if (/\(401\)/.test(String(e))) throw new ScopeError(String(e)); throw e; }
+      for (const t of toAdd) rememberInSeed(id, { id: t.id, name: t.name, artist: t.artist });
       // La playlist « Spotify Reco – Coups de cœur » garde son suivi (pour pouvoir retirer un titre plus tard).
       if (id === fb.playlistId) {
         await updateFeedback((f) => { f.inPlaylist = [...new Set([...f.inPlaylist, ...toAdd.map((t) => t.id)])]; });

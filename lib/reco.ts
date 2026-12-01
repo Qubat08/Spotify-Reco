@@ -8,6 +8,11 @@ import { readFeedback, updateFeedback, liked, norm, trackKey } from "./feedback"
 import { readLibrary, type Library } from "./library";
 import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar, recoSource } from "./deezer";
 import { debug, warn } from "./log";
+import { readPlaylistSeed, type PlaylistSeed } from "./playlistSeed";
+
+// Mode « Enrichis ma playlist » : passé dans le paramètre `style` sous la forme « playlist:<id Spotify> ».
+export const PLAYLIST_PREFIX = "playlist:";
+export const playlistOf = (style?: string) => (style?.startsWith(PLAYLIST_PREFIX) ? style.slice(PLAYLIST_PREFIX.length) : null);
 
 export type Reco = TasteTrack & { why: string };
 
@@ -66,6 +71,56 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R
     while (i < items.length) { const k = i++; out[k] = await fn(items[k]); }
   }));
   return out;
+}
+
+/* ---------- Mode « Enrichis ma playlist » : rester dans l'esprit d'une playlist ----------
+ * Graines = artistes de la playlist (surtout les plus présents). Sources Deezer :
+ *  1. radio de l'artiste (titres du même univers, d'autres artistes) ;
+ *  2. artistes proches → leurs titres phares ;
+ *  3. autres titres des artistes déjà dans la playlist (sauf si on veut beaucoup de nouveauté).
+ * Aucun appel Spotify ici : la playlist vient du cache (lib/playlistSeed.ts). */
+function playlistJobs(seed: PlaylistSeed, adventure: number): Promise<Candidate[]>[] {
+  const label = `Pour « ${seed.name} »`;
+  const counts = new Map<string, number>();
+  for (const t of seed.tracks) { const a = firstArtist(t.artist); counts.set(a, (counts.get(a) ?? 0) + 1); }
+  const ranked = [...counts].sort((a, b) => b[1] - a[1]).map(([a]) => a);
+  const pool = ranked.slice(0, 25);
+  const seeds = [...new Set([...pick(pool.slice(0, 6), 2), ...pick(pool, 3)])].slice(0, 4);
+  debug("reco", `playlist « ${seed.name} » : ${seed.tracks.length} titres, ${ranked.length} artistes ; graines : ${seeds.join(", ") || "aucune"}`);
+  const jobs: Promise<Candidate[]>[] = [];
+
+  for (const a of seeds.slice(0, 3)) {
+    jobs.push(similarTracks(a, "", 30).then((list) => list.map((x) => ({
+      name: x.name, artist: x.artist, sameArtistOk: true, kind: "track" as const,
+      score: 0.9 + (x.match ?? 0) * 0.4 + Math.random() * 0.3,
+      why: `${label} · dans l'esprit de ${a}`,
+    }))));
+  }
+
+  for (const a of seeds.slice(0, 2)) {
+    jobs.push((async () => {
+      const sims = await similarArtists(a, 20);
+      const zone = adventure <= 2 ? sims.slice(0, 8) : adventure >= 4 ? sims.slice(5, 20) : sims.slice(0, 14);
+      const tops = await Promise.all(pick(zone, 3).map((p) => artistTopTracks(p.name, 6).then((ts) => ({ p, ts }))));
+      return tops.flatMap(({ p, ts }) => pick(ts, 2).map((t) => ({
+        name: t.name, artist: t.artist, sameArtistOk: true, kind: "near" as const,
+        score: 0.8 + p.match * 0.3 + Math.random() * 0.3,
+        why: `${label} · proche de ${a}`,
+      })));
+    })());
+  }
+
+  if (adventure <= 3) {
+    jobs.push((async () => {
+      const tops = await Promise.all(pick(pool, 3).map((a) => artistTopTracks(a, 10).then((ts) => ({ a, ts }))));
+      return tops.flatMap(({ a, ts }) => pick(ts, 2).map((t) => ({
+        name: t.name, artist: t.artist, sameArtistOk: true, kind: "artist" as const,
+        score: 0.6 + Math.random() * 0.3,
+        why: `${label} · un autre titre de ${a}`,
+      })));
+    })());
+  }
+  return jobs;
 }
 
 /* ---------- Mode « par style » : ce style, mais pour toi ---------- */
@@ -141,9 +196,13 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
 
   // Ce qu'on ne propose jamais : titres déjà connus, déjà proposés ou déjà notés.
   const known = new Set<string>([...fb.proposed, ...exclude]);
+  // Mode playlist : ses titres ne doivent jamais être proposés.
+  const plId = playlistOf(style);
+  const seed = plId ? await readPlaylistSeed(token, plId) : null;
+  if (seed) { style = undefined; for (const t of seed.tracks) known.add(trackKey(t.artist, t.name)); }
   for (const t of [...taste.topTracks, ...taste.savedTracks, ...fb.answers]) known.add(trackKey(t.artist, t.name));
   for (const k of lib.keys) known.add(k);
-  const knownIds = new Set<string>([...lib.ids, ...fb.answers.map((a) => a.id), ...taste.topTracks.map((t) => t.id), ...taste.savedTracks.map((t) => t.id)]);
+  const knownIds = new Set<string>([...(seed?.tracks.map((t) => t.id).filter((x): x is string => !!x) ?? []), ...lib.ids, ...fb.answers.map((a) => a.id), ...taste.topTracks.map((t) => t.id), ...taste.savedTracks.map((t) => t.id)]);
 
   const knownArtists = new Set<string>([
     ...taste.topArtists.map((a) => norm(a.name)),
@@ -165,7 +224,8 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
   const styleSeeds = shuffle(profile?.styles ?? []).slice(0, adventure >= 3 ? 2 : 1);
 
   const jobs: Promise<Candidate[]>[] = [];
-  if (style) jobs.push(...styleJobs(style, adventure, likes, artistPool));
+  if (seed) jobs.push(...playlistJobs(seed, adventure));
+  else if (style) jobs.push(...styleJobs(style, adventure, likes, artistPool));
   else {
 
   // Titres similaires (le plus « proche »)
@@ -214,12 +274,13 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
   // On mélange les sources (titres similaires / artistes proches / styles) pour varier les propositions,
   // dans une proportion qui dépend du goût de la découverte.
   const src = recoSource().source;
-  debug("reco", `candidats ${style ? `style « ${style} »` : "« Pour toi »"} via ${src} : aventure=${adventure}, graines titres=${likedSeeds.length + trackSeeds.length} artistes=${artistSeeds.length} styles=${styleSeeds.length}, ${jobs.length} source(s) interrogée(s)`);
+  debug("reco", `candidats ${seed ? `playlist « ${seed.name} »` : style ? `style « ${style} »` : "« Pour toi »"} via ${src} : aventure=${adventure}, graines titres=${likedSeeds.length + trackSeeds.length} artistes=${artistSeeds.length} styles=${styleSeeds.length}, ${jobs.length} source(s) interrogée(s)`);
   const t0 = Date.now();
   const raw = (await Promise.all(jobs)).flat().sort((a, b) => b.score - a.score);
   const byKind: Record<Kind, Candidate[]> = { track: [], artist: [], style: [], near: [], gem: [] };
   for (const c of raw) byKind[c.kind ?? "artist"].push(c);
-  const pattern: Kind[] = style
+  const pattern: Kind[] = seed ? ["track", "near", "track", "artist", "near"]
+    : style
     ? (adventure <= 2 ? ["near", "style", "track", "near", "style"] : adventure >= 4 ? ["gem", "near", "style", "gem", "track"] : ["near", "style", "gem", "track", "style"])
     : adventure <= 2 ? ["track", "track", "artist", "track", "style"]
     : adventure >= 4 ? ["artist", "style", "artist", "track"] : ["track", "artist", "style", "artist", "track"];
@@ -236,7 +297,7 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
   for (const c of all) {
     const key = trackKey(c.artist, c.name); const ak = norm(c.artist);
     if (known.has(key) || seen.has(key) || bannedArtists.has(ak)) continue;
-    if (knownArtists.has(ak) && !(c.sameArtistOk && adventure <= 2)) continue; // le but : de nouveaux artistes
+    if (!seed && knownArtists.has(ak) && !(c.sameArtistOk && adventure <= 2)) continue; // le but : de nouveaux artistes
     if ((perArtist.get(ak) ?? 0) >= 1) continue;
     seen.add(key); perArtist.set(ak, 1); filtered.push(c);
     if (filtered.length >= count * 3) break;
@@ -244,7 +305,7 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
 
   // Styles bannis : on regarde les genres Deezer de l'artiste.
   let allowed = filtered;
-  if (bannedTags.length) {
+  if (bannedTags.length && !seed) { // en mode playlist, c'est la playlist qui définit le style
     const tags = await mapLimit(filtered, 6, (c) => artistTags(c.artist));
     allowed = filtered.filter((_, i) => !tags[i].some((t) => bannedTags.some((b) => t === b || t.includes(b))));
   }
@@ -309,6 +370,11 @@ async function resolveOne(token: string, style?: string): Promise<Reco | null> {
   const lib = await readLibrary(token, fb.playlistId);
   const answered = new Set(fb.answers.map((a) => a.id));
   const proposed = new Set([...fb.proposed, ...queue.ready.map((r) => trackKey(r.artist, r.name))]);
+  const plId = playlistOf(style);
+  if (plId) { // déjà dans la playlist (même titre sous un autre nom chez Spotify) : écarté
+    const seed = await readPlaylistSeed(token, plId);
+    for (const t of seed.tracks) { proposed.add(trackKey(t.artist, t.name)); if (t.id) answered.add(t.id); }
+  }
   let searches = 0; let refills = 0;
   let paused: RateLimitError | null = null;
   while (true) {

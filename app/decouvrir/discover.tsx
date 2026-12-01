@@ -9,6 +9,8 @@ import Picker, { addTo, loadLastTarget, resultText, type AddResult, type LastTar
 
 const STYLE_KEY = "spotifyReco.style";
 const CUSTOM_KEY = "spotifyReco.customStyles";
+const PLAYLIST_KEY = "spotifyReco.playlist"; // mode « Enrichis ma playlist » : { id, name }
+type Pl = { id: string; name: string };
 const load = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 // Logs de debug dans la console du navigateur (F12). Pour les couper : localStorage.setItem("spotifyReco.debug", "0").
 const dlog = (...a: unknown[]) => { try { if (localStorage.getItem("spotifyReco.debug") === "0") return; } catch { /* ignoré */ } console.info("%c[Découvrir]", "color:#1db954;font-weight:bold", ...a); };
@@ -31,10 +33,11 @@ type Props = {
   initialLikes: Reco[];
   styles: string[];             // pastilles proposées (tes styles d'abord, styles bannis retirés)
   initialStyle: string | null;  // ?style=… dans l'adresse
+  initialPlaylist: string | null; // ?playlist=… dans l'adresse
   pausedUntil: number;          // fin de la pause imposée par Spotify (0 si aucune)
 };
 
-export default function Discover({ initialLikes, styles, initialStyle, pausedUntil }: Props) {
+export default function Discover({ initialLikes, styles, initialStyle, initialPlaylist, pausedUntil }: Props) {
   const { current, playing, play } = usePlayer();
   const [style, setStyle] = useState<string | null>(initialStyle);
   const [custom, setCustom] = useState<string[]>([]);
@@ -56,6 +59,13 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
   const busy = useRef(false);
   const styleRef = useRef(style);
   styleRef.current = style;
+  // Mode « Enrichis ma playlist » (prioritaire sur le style)
+  const [playlist, setPlaylist] = useState<Pl | null>(null);
+  const playlistRef = useRef<Pl | null>(null);
+  playlistRef.current = playlist;
+  const [myPlaylists, setMyPlaylists] = useState<Pl[] | null>(null);
+  const [plMenu, setPlMenu] = useState<{ open: boolean; busy: boolean; error: string | null }>({ open: false, busy: false, error: null });
+  const [cardMsg, setCardMsg] = useState<string | null>(null);
   const requestId = useRef(0); // ignore les réponses d'un style qu'on vient de quitter
   const [undo, setUndo] = useState<{ t: Reco; index: number; fromPlaylist: boolean } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -92,8 +102,10 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
     const id = ++requestId.current;
     if (retryRef.current) { clearInterval(retryRef.current); retryRef.current = null; setPause(null); }
     setLoading(true); setError(null); setReco(null);
-    apiJson(`/api/reco/next${s ? `?style=${encodeURIComponent(s)}` : ""}`).then((d) => {
+    const pl = playlistRef.current;
+    apiJson(`/api/reco/next${pl ? `?playlist=${encodeURIComponent(pl.id)}` : s ? `?style=${encodeURIComponent(s)}` : ""}`).then((d) => {
       if (id !== requestId.current) return;
+      if (pl && d.playlistName && d.playlistName !== pl.name) { const p = { id: pl.id, name: d.playlistName }; setPlaylist(p); playlistRef.current = p; save(PLAYLIST_KEY, JSON.stringify(p)); }
       if (d.retryAfter) waitAndRetry(d.retryAfter);
       else if (d.error) setError(d.error); else show(d.reco);
     }).catch((e) => { console.error("[Découvrir] chargement impossible", e); if (id === requestId.current) setError("Impossible de charger les découvertes."); })
@@ -107,15 +119,23 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
     if (started.current) return;
     started.current = true;
     try { setCustom(JSON.parse(load(CUSTOM_KEY) ?? "[]")); } catch { /* ignoré */ }
-    const s = initialStyle ?? load(STYLE_KEY);
-    dlog(`démarrage : style=${s || "(pour toi)"}, coups de cœur=${initialLikes.length}, pause Spotify=${pausedUntil > Date.now() ? new Date(pausedUntil).toLocaleTimeString() : "aucune"}`);
+    // Playlist de l'adresse (ou la dernière enrichie si aucun style n'est demandé)
+    let savedPl: Pl | null = null;
+    try { savedPl = JSON.parse(load(PLAYLIST_KEY) ?? "null"); } catch { /* ignoré */ }
+    const pl = initialPlaylist ? { id: initialPlaylist, name: savedPl?.id === initialPlaylist ? savedPl.name : "ta playlist" }
+      : !initialStyle && savedPl?.id ? savedPl : null;
+    if (pl) { setPlaylist(pl); playlistRef.current = pl; }
+    const s = pl ? null : initialStyle ?? load(STYLE_KEY);
+    dlog(`démarrage : ${pl ? `playlist « ${pl.name} » (${pl.id})` : `style=${s || "(pour toi)"}`}, coups de cœur=${initialLikes.length}, pause Spotify=${pausedUntil > Date.now() ? new Date(pausedUntil).toLocaleTimeString() : "aucune"}`);
     setStyle(s || null);
     loadFirst(s || null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const chooseStyle = (s: string | null) => {
-    if (s === style) return;
+    if (s === style && !playlistRef.current) return;
+    if (playlistRef.current) { setPlaylist(null); playlistRef.current = null; save(PLAYLIST_KEY, null); }
+    setCardMsg(null);
     setStyle(s);
     save(STYLE_KEY, s);
     const url = s ? `/decouvrir?style=${encodeURIComponent(s)}` : "/decouvrir";
@@ -123,6 +143,39 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
     setTagCheck({ busy: false, msg: null, similar: [] });
     loadFirst(s);
   };
+
+  // Mode « Enrichis ma playlist » : liste de tes playlists (cache serveur 1 h, en général 0 appel Spotify).
+  async function openPlaylists() {
+    setPlMenu({ open: true, busy: !myPlaylists, error: null });
+    if (myPlaylists) return;
+    try {
+      const d = await apiJson("/api/reco/targets");
+      if (d.error) { setPlMenu({ open: true, busy: false, error: d.error }); return; }
+      setMyPlaylists((d.targets as { id: string; name: string; kind: string }[]).filter((t) => t.kind === "playlist").map((t) => ({ id: t.id, name: t.name })));
+      setPlMenu({ open: true, busy: false, error: null });
+    } catch { setPlMenu({ open: true, busy: false, error: "Impossible de charger tes playlists." }); }
+  }
+
+  const choosePlaylist = (p: Pl) => {
+    setPlMenu({ open: false, busy: false, error: null });
+    setCardMsg(null);
+    if (playlistRef.current?.id === p.id) return;
+    setPlaylist(p); playlistRef.current = p;
+    save(PLAYLIST_KEY, JSON.stringify(p));
+    setStyle(null); save(STYLE_KEY, null);
+    window.history.replaceState(null, "", `/decouvrir?playlist=${encodeURIComponent(p.id)}`);
+    dlog(`mode playlist : « ${p.name} » (${p.id})`);
+    loadFirst(null);
+  };
+
+  // Ajout direct du titre affiché à la playlist enrichie.
+  async function addToCurrentPlaylist() {
+    const pl = playlistRef.current;
+    if (!reco || !pl) return;
+    setCardMsg("Ajout…");
+    try { const r = await addTo({ id: pl.id }, [reco]); setLastTarget(r.target); setCardMsg(resultText(r)); }
+    catch (e) { setCardMsg(`Erreur : ${(e as Error).message}`); }
+  }
 
   async function submitTyped(e: React.FormEvent) {
     e.preventDefault();
@@ -154,13 +207,14 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
     busy.current = true;
     interacted.current = true;
     const id = requestId.current;
+    setCardMsg(null);
     setAnim(liked === true ? "out-right" : liked === false ? "out-left" : "out-down");
     if (liked) { setLikes((l) => [reco, ...l.filter((x) => x.id !== reco.id)]); setSessionLikes((n) => n + 1); }
     const wait = new Promise((r) => setTimeout(r, 260));
     try {
       const [res] = await Promise.all([
         apiJson("/api/reco/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ track: reco, liked, style: styleRef.current }) }),
+          body: JSON.stringify({ track: reco, liked, style: styleRef.current, playlist: playlistRef.current?.id }) }),
         wait,
       ]);
       if (id !== requestId.current) return; // le style a changé entre-temps
@@ -257,13 +311,13 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
     <>
       <section className="hero discover-hero">
         <span className="eyebrow">Découvrir</span>
-        <h1>{style ? <>Découvertes <span className="gradient-text">{style}</span></> : <>Ta <span className="gradient-text">prochaine découverte</span></>}</h1>
-        <p>{style ? "Ce style, choisi pour toi : des artistes proches de tes goûts et des pépites à découvrir." : "Écoute, puis dis-moi si tu aimes. Chaque réponse affine les propositions suivantes."}</p>
+        <h1>{playlist ? <>J&apos;enrichis <span className="gradient-text">{playlist.name}</span></> : style ? <>Découvertes <span className="gradient-text">{style}</span></> : <>Ta <span className="gradient-text">prochaine découverte</span></>}</h1>
+        <p>{playlist ? "Des titres dans l'esprit de cette playlist, qui n'y sont pas encore. Ajoute ceux qui te plaisent d'un clic." : style ? "Ce style, choisi pour toi : des artistes proches de tes goûts et des pépites à découvrir." : "Écoute, puis dis-moi si tu aimes. Chaque réponse affine les propositions suivantes."}</p>
       </section>
 
       <section className="style-picker">
         <div className="chips center">
-          <button className={`chip ${!style ? "on" : ""}`} onClick={() => chooseStyle(null)}>✨ Pour toi</button>
+          <button className={`chip ${!style && !playlist ? "on" : ""}`} onClick={() => chooseStyle(null)}>✨ Pour toi</button>
           {styles.map((s) => (
             <button key={s} className={`chip ${style?.toLowerCase() === s.toLowerCase() ? "on" : ""}`} onClick={() => chooseStyle(s)}>{s}</button>
           ))}
@@ -279,6 +333,25 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
           <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Un autre style ? ex. shoegaze, city pop, french touch…" />
           <button className="btn secondary" disabled={tagCheck.busy || !typed.trim()}>{tagCheck.busy ? "…" : "Explorer"}</button>
         </form>
+        <div className="pl-picker">
+          {playlist && (
+            <span className="chip custom on pl-chip">🎵 {playlist.name}
+              <button className="chip-x" aria-label="Quitter le mode playlist" onClick={() => chooseStyle(null)}>✕</button></span>
+          )}
+          <button className="btn ghost" onClick={() => (plMenu.open ? setPlMenu({ ...plMenu, open: false }) : openPlaylists())}>
+            🎵 {playlist ? "Changer de playlist" : "Enrichir une de mes playlists"}
+          </button>
+          {plMenu.open && (
+            <div className="pl-menu">
+              {plMenu.busy && <p className="muted">Chargement de tes playlists…</p>}
+              {plMenu.error && <p className="error">{plMenu.error}</p>}
+              {myPlaylists && !myPlaylists.length && <p className="muted">Aucune playlist modifiable trouvée.</p>}
+              {myPlaylists?.map((p) => (
+                <button key={p.id} className={`pl-item ${playlist?.id === p.id ? "on" : ""}`} onClick={() => choosePlaylist(p)}>{p.name}</button>
+              ))}
+            </div>
+          )}
+        </div>
         {tagCheck.msg && (
           <p className="tag-msg">
             {tagCheck.msg}
@@ -305,7 +378,7 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
           </div>
         )}
         {!loading && error && <div className="card"><p className="error">{error}</p></div>}
-        {!loading && !error && !reco && pause === null && !longPause && <div className="card"><p>Plus de propositions pour le moment{style ? " dans ce style" : ""}. Essaie un autre style ou reviens plus tard.</p></div>}
+        {!loading && !error && !reco && pause === null && !longPause && <div className="card"><p>Plus de propositions pour le moment{playlist ? " pour cette playlist" : style ? " dans ce style" : ""}. Essaie un autre style ou reviens plus tard.</p></div>}
         {!loading && reco && (
           <div className={`disc-card ${anim}`} key={reco.id}>
             <div className="disc-cover-wrap" onClick={listen}>
@@ -319,8 +392,11 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
               <div className="disc-links">
                 <a className="disc-open" href={appUri(reco.url)} title="Ouvrir dans l'application Spotify">Ouvrir dans Spotify ↗</a>
                 <a className="disc-open" href={reco.url} target="_blank" rel="noreferrer" title="Ouvrir sur open.spotify.com">version web</a>
-                <button className="disc-open link-plain" onClick={() => setPicker({ tracks: [reco], title: `Ajouter « ${reco.name} » à…` })}>＋ Ajouter à une playlist</button>
+                {playlist
+                  ? <button className="disc-open link-plain" onClick={addToCurrentPlaylist}>＋ Ajouter à « {playlist.name} »</button>
+                  : <button className="disc-open link-plain" onClick={() => setPicker({ tracks: [reco], title: `Ajouter « ${reco.name} » à…` })}>＋ Ajouter à une playlist</button>}
               </div>
+              {cardMsg && <p className="muted card-msg">{cardMsg}</p>}
             </div>
             <div className="disc-actions">
               <button className="vote no" onClick={() => answer(false)} aria-label="J'aime pas"><span>✕</span>J&apos;aime pas</button>

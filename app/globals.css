@@ -431,3 +431,14 @@ kbd { font-family: inherit; font-size: 0.72rem; padding: 1px 6px; border-radius:
 }
 .pause-card { width: min(520px, 100%); text-align: center; }
 .pause-card p { margin: 8px 0 16px; }
+
+
+/* Mode « Enrichis ma playlist » */
+.pl-picker { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
+.pl-chip { text-transform: none; }
+.pl-menu { flex-basis: 100%; max-width: 520px; margin: 0 auto; max-height: 280px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+  padding: 8px; border-radius: 14px; background: var(--surface); border: 1px solid rgba(255, 255, 255, 0.1); }
+.pl-item { text-align: left; padding: 9px 12px; border-radius: 10px; border: none; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.pl-item:hover { background: var(--surface-hover); }
+.pl-item.on { background: var(--accent); color: #04120a; font-weight: 600; }
+.card-msg { margin-top: 8px; font-size: 0.85rem; }
