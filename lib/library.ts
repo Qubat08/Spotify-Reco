@@ -10,13 +10,13 @@ import { readFileSync, promises as fs } from "fs";
 import path from "path";
 import { spotifyGet } from "./spotify";
 import { trackKey } from "./feedback";
-import { fmt, type TasteTrack, type Track } from "./taste";
+import { fmt, pickImage, type TasteTrack, type Track } from "./taste";
 
 type T = { id: string | null; name: string; artists?: { name: string }[] } | null;
 type Page<I> = { items: I[]; next: string | null };
 export type Library = { ids: Set<string>; keys: Set<string> };
 // Fiche d'un titre liké, gardée pour la page Doublons (durée et ISRC pour reconnaître un même enregistrement).
-export type LikedTrack = { id: string; name: string; artist: string; album?: string; ms?: number; isrc?: string; addedAt?: string };
+export type LikedTrack = { id: string; name: string; artist: string; album?: string; ms?: number; isrc?: string; addedAt?: string; image?: string };
 type LikedItem = { added_at?: string; track: (Track & { duration_ms?: number; external_ids?: { isrc?: string } }) | null };
 
 const FILE = path.join(process.cwd(), "data", "library-cache.json");
@@ -79,7 +79,8 @@ async function syncLiked(token: string, full: boolean) {
       if (t.id) {
         newIds.push(t.id);
         details.push({ id: t.id, name: t.name, artist: t.artists.map((a) => a.name).join(", "), album: t.album?.name || undefined,
-          ms: t.duration_ms || undefined, isrc: t.external_ids?.isrc || undefined, addedAt: i.added_at || undefined });
+          ms: t.duration_ms || undefined, isrc: t.external_ids?.isrc || undefined, addedAt: i.added_at || undefined,
+          image: pickImage(t.album?.images) ?? undefined });
       }
       newKeys.push(keyOf(t));
     }

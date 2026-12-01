@@ -9,10 +9,11 @@ import path from "path";
 import { spotifyGet, RateLimitError } from "./spotify";
 import { trackKey } from "./feedback";
 import { debug } from "./log";
+import { pickImage } from "./taste";
 
 // pos : position réelle dans la playlist (les épisodes et fichiers locaux supprimés sont sautés mais comptés) ;
 // album / ms / isrc : servent à la détection des doublons (page Doublons).
-export type SeedTrack = { id: string | null; name: string; artist: string; pos?: number; album?: string; ms?: number; isrc?: string; addedAt?: string };
+export type SeedTrack = { id: string | null; name: string; artist: string; pos?: number; album?: string; ms?: number; isrc?: string; addedAt?: string; image?: string };
 export type PlaylistSeed = { id: string; name: string; snapshot: string; at: number; tracks: SeedTrack[]; v?: number };
 const VERSION = 2; // copies plus anciennes (sans positions ni durées) : relues une fois
 
@@ -35,7 +36,7 @@ function save() {
 }
 
 type Item = { id: string | null; name: string; artists?: { name: string }[]; type?: string;
-  album?: { name?: string }; duration_ms?: number; external_ids?: { isrc?: string } } | null;
+  album?: { name?: string; images?: { url: string; width?: number | null }[] }; duration_ms?: number; external_ids?: { isrc?: string } } | null;
 type Page = { items: { item?: Item; track?: Item; added_at?: string }[]; next: string | null };
 
 async function readItems(token: string, id: string): Promise<SeedTrack[]> {
@@ -51,7 +52,7 @@ async function readItems(token: string, id: string): Promise<SeedTrack[]> {
           if (!t?.name || !t.artists?.length) return; // fichiers locaux supprimés, épisodes de podcast…
           out.push({ id: t.id, name: t.name, artist: t.artists.map((a) => a.name).join(", "), pos: offset + n,
             album: t.album?.name || undefined, ms: t.duration_ms || undefined, isrc: t.external_ids?.isrc || undefined,
-            addedAt: i.added_at || undefined });
+            addedAt: i.added_at || undefined, image: pickImage(t.album?.images) ?? undefined });
         });
         if (!p.next) break;
       }

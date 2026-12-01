@@ -485,3 +485,12 @@ kbd { font-family: inherit; font-size: 0.72rem; padding: 1px 6px; border-radius:
 .dup-foot .muted { font-size: 0.8rem; }
 .dup-confirm-list { margin: 0; padding: 0 0 0 18px; overflow-y: auto; max-height: 260px; font-size: 0.88rem; display: flex; flex-direction: column; gap: 4px; }
 @media (max-width: 560px) { .dup-action { display: none; } .dup-error { margin-left: 0; } }
+.dup-play { position: relative; width: 40px; height: 40px; flex: none; border-radius: 8px; border: none; padding: 0; cursor: pointer;
+  background: #26262f; color: var(--text); display: grid; place-items: center; overflow: hidden; font-size: 0.8rem; }
+.dup-play img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.dup-play span { position: relative; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(0, 0, 0, 0.55); transition: transform 0.15s ease, background 0.15s ease; }
+.dup-play:hover span { transform: scale(1.1); background: var(--accent); color: #04120a; }
+.dup-entry.active { background: rgba(30, 215, 96, 0.10); }
+.dup-entry.active .dup-entry-name { color: var(--accent); }
+.dup-entry.active .dup-play span { background: var(--accent); color: #04120a; }

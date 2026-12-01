@@ -20,6 +20,7 @@ export type DupInput = {
   ms?: number;
   isrc?: string;
   addedAt?: string;
+  image?: string;
 };
 export type DupEntry = DupInput & { tags: string[]; keep: boolean };
 export type DupKind = "exact" | "same" | "variant";

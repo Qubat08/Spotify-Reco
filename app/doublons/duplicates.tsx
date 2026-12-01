@@ -5,6 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { Target } from "@/lib/targets";
 import type { Analysis } from "@/lib/dedupe";
 import type { DupEntry, DupGroup, DupKind } from "@/lib/duplicates";
+import type { TasteTrack } from "@/lib/taste";
+import { usePlayer } from "../player";
 
 type State = { status: "loading" | "done" | "error"; analysis?: Analysis; error?: string; reconnect?: boolean };
 
@@ -194,7 +196,13 @@ export default function Duplicates() {
   );
 }
 
+// Pour le lecteur intégré : la file d'écoute est le groupe, pour comparer les versions à la suite.
+const asTrack = (e: DupEntry): TasteTrack => ({ id: e.id!, name: e.name, artist: e.artist, album: e.album ?? "",
+  url: `https://open.spotify.com/track/${e.id}`, image: e.image ?? null });
+
 function Group({ g, liked, sel, toggle }: { g: DupGroup; liked: boolean; sel: Set<string>; toggle: (k: string) => void }) {
+  const { current, playing, play } = usePlayer();
+  const queue = g.entries.map(asTrack);
   return (
     <div className="dup-group">
       <div className="dup-group-head">
@@ -204,9 +212,16 @@ function Group({ g, liked, sel, toggle }: { g: DupGroup; liked: boolean; sel: Se
       {g.entries.map((e) => {
         const k = entryKey(e);
         const out = sel.has(k);
+        const on = current?.id === e.id;
         return (
-          <label key={k} className={`dup-entry${out ? " out" : ""}`}>
+          <label key={k} className={`dup-entry${out ? " out" : ""}${on ? " active" : ""}`}>
             <input type="checkbox" checked={out} onChange={() => toggle(k)} />
+            <button type="button" className="dup-play" aria-label={`${on && playing ? "Pause" : "Écouter"} : ${e.name}`}
+              title={on && playing ? "Pause" : "Écouter cette version"}
+              onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); play(asTrack(e), queue); }}>
+              {e.image ? <img src={e.image} alt="" /> : null}
+              <span>{on && playing ? "❚❚" : "▶"}</span>
+            </button>
             <span className="dup-entry-text">
               <span className="dup-entry-name">{e.name}</span>
               <span className="dup-entry-meta">
