@@ -12,7 +12,7 @@ import { fmt, type Track } from "./taste";
 import { api, addItems, createPlaylist, spotifyError } from "./playlist";
 import { forgetTargets } from "./targets";
 import { getDraft, updateDrafts, type GTrack } from "./genPlaylist";
-import { momentLabel } from "./moments";
+import { promptLabel } from "./moments";
 import { debug, warn } from "./log";
 
 export type ExportJob = {
@@ -103,7 +103,7 @@ async function run(token: string, job: ExportJob) {
     const uris = [...new Set(draft.tracks.filter((t) => t.sp).map((t) => `spotify:track:${t.sp}`))];
     const missing = draft.tracks.filter((t) => !t.sp).map((t) => ({ name: t.name, artist: t.artist }));
     if (!uris.length) throw new Error("Aucun titre de la playlist n'a été trouvé sur Spotify.");
-    const description = `${momentLabel(draft.prompt.moment)}${draft.prompt.style ? ` · ${draft.prompt.style}` : ""} : ${uris.length} titres générés par Spotify Reco.`;
+    const description = `${promptLabel(draft.prompt)} : ${uris.length} titres générés par Spotify Reco.`;
     let id = draft.spotify?.id ?? "";
     let updated = false;
     if (id && (await replaceItems(token, id, uris))) {

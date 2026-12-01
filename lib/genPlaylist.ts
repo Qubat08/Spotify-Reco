@@ -9,7 +9,7 @@ import { readTasteCopy } from "./taste";
 import { readProfile } from "./profile";
 import { readFeedback, liked, norm, trackKey } from "./feedback";
 import { STYLE_TAGS } from "./reco";
-import { MAX_COUNT, momentOf, momentLabel, type Mix } from "./moments";
+import { MAX_COUNT, MAX_STYLES, momentOf, stylesOf, promptLabel, type Mix } from "./moments";
 import { debug, warn } from "./log";
 
 export type GTrack = DzFull & {
@@ -17,7 +17,8 @@ export type GTrack = DzFull & {
   locked?: boolean;      // gardé quand on régénère
   sp?: string | null;    // id Spotify (trouvé à l'export) ; null = introuvable sur Spotify
 };
-export type Prompt = { moment: string; style?: string; count: number; mix: Mix };
+// `style` : ancien format (un seul style), encore lu pour les playlists déjà préparées.
+export type Prompt = { moment: string; styles?: string[]; style?: string; count: number; mix: Mix };
 export type Draft = {
   id: string;
   name: string;
@@ -72,12 +73,13 @@ export function cleanPrompt(v: unknown): Prompt | null {
   if (!moment) return null;
   const mix: Mix = p.mix === "mine" || p.mix === "new" ? p.mix : "balanced";
   const count = Math.min(MAX_COUNT, Math.max(5, Math.round(Number(p.count) || 30)));
-  const style = str(p.style, 40).trim();
-  return { moment, count, mix, ...(style ? { style } : {}) };
+  const raw = Array.isArray(p.styles) ? p.styles : p.style ? [p.style] : [];
+  const styles = [...new Map(raw.map((s) => str(s, 40).trim()).filter(Boolean).map((s) => [s.toLowerCase(), s])).values()].slice(0, MAX_STYLES);
+  return { moment, count, mix, ...(styles.length ? { styles } : {}) };
 }
 const cleanList = (v: unknown, max: number) => (Array.isArray(v) ? v.map(cleanTrack).filter((t): t is GTrack => !!t).slice(0, max) : []);
 
-export const defaultName = (p: Prompt) => `${momentLabel(p.moment)}${p.style ? ` · ${p.style}` : ""} – Spotify Reco`;
+export const defaultName = (p: Prompt) => `${promptLabel(p)} – Spotify Reco`;
 
 /* ---------- Génération ---------- */
 const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
@@ -115,9 +117,15 @@ async function candidates(p: Prompt): Promise<Cand[]> {
   const m = momentOf(p.moment);
   const base = m ? m.queries : [p.moment.trim()];
   // Recherches de playlists : le moment, croisé avec le style demandé (ou tes styles, sauf en mode découvertes).
+  const chosenStyles = stylesOf(p);
   const queries = new Set<string>();
-  if (p.style) {
-    for (const b of base.slice(0, 3)) queries.add(`${b} ${styleWord(p.style)}`);
+  const queryStyle = new Map<string, number>(); // recherche → n° du style choisi (pour équilibrer les styles)
+  if (chosenStyles.length) {
+    // Plus il y a de styles, moins de recherches par style (Deezer : 40 appels / 5 s).
+    const per = chosenStyles.length === 1 ? 3 : chosenStyles.length === 2 ? 2 : 1;
+    chosenStyles.forEach((s, i) => {
+      for (const b of [base[0], ...shuffle(base.slice(1))].slice(0, per)) { const qq = `${b} ${styleWord(s)}`; queries.add(qq); queryStyle.set(qq, i); }
+    });
   } else {
     for (const b of [base[0], ...shuffle(base.slice(1)).slice(0, 2)]) queries.add(b);
     if (p.mix !== "new") for (const s of shuffle(ctx.styles).slice(0, p.mix === "mine" ? 2 : 1)) queries.add(`${base[0]} ${styleWord(s)}`);
@@ -128,14 +136,18 @@ async function candidates(p: Prompt): Promise<Cand[]> {
       .then((ls) => new Set(ls.flat().map((x) => norm(x.name))));
 
   const t0 = Date.now();
+  const group = new Map<string, number>(); // titre → style qui l'a apporté
   const lists = await Promise.all([...queries].map(async (qq) => {
     const pls = await searchPlaylists(qq);
     // Deux playlists parmi les plus pertinentes : assez de titres, et de la variété d'une génération à l'autre.
     const chosen = shuffle(pls.slice(0, 6)).slice(0, pls.length > 6 ? 3 : 2);
-    return (await Promise.all(chosen.map((pl) => playlistTracksFull(pl.id, 100)))).flat();
+    const ts = (await Promise.all(chosen.map((pl) => playlistTracksFull(pl.id, 100)))).flat();
+    const gi = queryStyle.get(qq);
+    if (gi !== undefined) for (const t of ts) { const k = trackKey(t.artist, t.name); if (!group.has(k)) group.set(k, gi); }
+    return ts;
   }));
   let flat = lists.flat();
-  if (!flat.length && p.style) { // style + moment trop précis : on retombe sur le moment seul
+  if (!flat.length && chosenStyles.length) { // style + moment trop précis : on retombe sur le moment seul
     debug("playlists", `rien pour « ${[...queries].join(" / ")} » : recherche du moment seul`);
     flat = (await Promise.all(base.slice(0, 2).map(async (qq) => {
       const pls = await searchPlaylists(qq);
@@ -166,9 +178,17 @@ async function candidates(p: Prompt): Promise<Cand[]> {
     c.why = mineArtist ? "Ton artiste" : nearArtist ? "Proche de tes goûts" : undefined;
     out.push(c);
   }
-  debug("playlists", `« ${p.moment}${p.style ? ` / ${p.style}` : ""} » (${p.mix}) : ${queries.size} recherche(s), ${flat.length} titres → ${out.length} candidats, dont ${out.filter((c) => c.why === "Ton artiste").length} de tes artistes et ${out.filter((c) => c.why === "Proche de tes goûts").length} proches (${Date.now() - t0} ms)`);
+  debug("playlists", `« ${p.moment}${chosenStyles.length ? ` / ${chosenStyles.join(" + ")}` : ""} » (${p.mix}) : ${queries.size} recherche(s), ${flat.length} titres → ${out.length} candidats, dont ${out.filter((c) => c.why === "Ton artiste").length} de tes artistes et ${out.filter((c) => c.why === "Proche de tes goûts").length} proches (${Date.now() - t0} ms)`);
   if (!flat.length) warn("playlists", `aucune playlist Deezer pour « ${[...queries].join(" / ")} »`);
-  return out.sort((a, b) => b.score - a.score);
+  out.sort((a, b) => b.score - a.score);
+  if (chosenStyles.length < 2) return out;
+  // Plusieurs styles : on les fait alterner pour qu'aucun ne prenne toute la place.
+  const groups = chosenStyles.map(() => [] as Cand[]);
+  const rest: Cand[] = [];
+  for (const c of out) { const gi = group.get(trackKey(c.artist, c.name)); (gi !== undefined ? groups[gi] : rest).push(c); }
+  const mixed: Cand[] = [];
+  for (let i = 0; groups.some((g) => g.length); i++) { const g = groups[i % groups.length].shift(); if (g) mixed.push(g); }
+  return [...mixed, ...rest];
 }
 
 const strip = ({ score: _s, hits: _h, ...t }: Cand): GTrack => t;

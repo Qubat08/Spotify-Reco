@@ -31,3 +31,11 @@ export const momentOf = (text: string) => {
 export const momentLabel = (text: string) => momentOf(text)?.label ?? text.trim();
 
 export const MAX_COUNT = 100;
+export const MAX_STYLES = 4;
+
+// Styles d'une demande (liste, ou ancien champ unique) et libellé « Courir · Rock + Électro ».
+export const stylesOf = (p: { styles?: string[]; style?: string }) => p.styles ?? (p.style ? [p.style] : []);
+export const promptLabel = (p: { moment: string; styles?: string[]; style?: string }) => {
+  const s = stylesOf(p);
+  return `${momentLabel(p.moment)}${s.length ? ` · ${s.join(" + ")}` : ""}`;
+};

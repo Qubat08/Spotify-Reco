@@ -646,3 +646,8 @@ kbd { font-family: inherit; font-size: 0.72rem; padding: 1px 6px; border-radius:
 .gp-go { margin-left: auto; }
 .gp-hint { font-size: 0.8rem; margin-top: -6px; }
 @media (max-width: 640px) { .gp-go { margin-left: 0; width: 100%; } .gp-field { flex-wrap: nowrap; } }
+.gp-style { height: auto; min-height: 46px; flex-wrap: wrap; row-gap: 4px; border-radius: 23px; max-width: 100%; }
+.gp-style input { width: 120px; height: 36px; }
+.gp-field > .gp-style-chip { text-transform: none; letter-spacing: normal; display: inline-flex; align-items: center; gap: 4px; height: 34px; padding: 0 6px 0 12px; border-radius: 999px; margin-right: 2px;
+  background: rgba(30, 215, 96, 0.14); border: 1px solid rgba(30, 215, 96, 0.35); color: #9ff5c1; font-size: 0.86rem; font-weight: 600; }
+.gp-style-chip .chip-x { color: inherit; }

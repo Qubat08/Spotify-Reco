@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Draft, GTrack, Prompt } from "@/lib/genPlaylist";
 import type { ExportJob } from "@/lib/genExport";
 import type { TasteTrack } from "@/lib/taste";
-import { MOMENTS, MIXES, MAX_COUNT, momentLabel, type Mix } from "@/lib/moments";
+import { MOMENTS, MIXES, MAX_COUNT, MAX_STYLES, momentLabel, promptLabel, type Mix } from "@/lib/moments";
 import { usePlayer } from "../player";
 
 type D = Draft & { job?: ExportJob | null };
@@ -123,10 +123,23 @@ function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: 
   // Texte libre pendant la saisie (sinon « 1 » devenait 5 avant de pouvoir taper « 10 ») ; borné à la validation.
   const [countText, setCountText] = useState("30");
   const count = Math.min(MAX_COUNT, Math.max(5, Math.round(Number(countText) || 30)));
-  const [style, setStyle] = useState("");
+  // Plusieurs styles : pastilles dans le champ (Entrée, virgule ou choix dans la liste pour ajouter).
+  const [picked, setPicked] = useState<string[]>([]);
+  const [typed, setTyped] = useState("");
+  const full = picked.length >= MAX_STYLES;
+  const addStyle = (s: string) => {
+    const v = s.trim().replace(/,+$/, "").trim();
+    if (v && !full && !picked.some((p) => p.toLowerCase() === v.toLowerCase())) setPicked((ps) => [...ps, v]);
+    setTyped("");
+  };
+  const allStyles = typed.trim() && !full ? [...picked, typed.trim()] : picked; // un style tapé sans Entrée compte aussi
   const [mix, setMix] = useState<Mix>("balanced");
   const ok = moment.trim().length > 0 && !busy;
-  const submit = (e?: React.FormEvent) => { e?.preventDefault(); setCountText(String(count)); if (ok) onGenerate({ moment: moment.trim(), count, mix, ...(style.trim() ? { style: style.trim() } : {}) }); };
+  const submit = (e?: React.FormEvent) => {
+    e?.preventDefault(); setCountText(String(count));
+    if (typed.trim()) addStyle(typed);
+    if (ok) onGenerate({ moment: moment.trim(), count, mix, ...(allStyles.length ? { styles: allStyles } : {}) });
+  };
   return (
     <form className="card gp-form" onSubmit={submit}>
       <div className="gp-sentence">
@@ -144,10 +157,25 @@ function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: 
       </div>
       <div className="gp-bar-row">
         <label className="gp-field gp-style">
-          <span>Style</span>
-          <input list="gp-styles" value={style} placeholder="tous" maxLength={40} onChange={(e) => setStyle(e.target.value)} />
-          {style && <button type="button" className="chip-x" aria-label="Effacer le style" onClick={() => setStyle("")}>✕</button>}
-          <datalist id="gp-styles">{styles.map((s) => <option key={s} value={s} />)}</datalist>
+          <span>Styles</span>
+          {picked.map((s) => (
+            <span key={s} className="gp-style-chip">{s}
+              <button type="button" className="chip-x" aria-label={`Retirer ${s}`} onClick={() => setPicked((ps) => ps.filter((p) => p !== s))}>✕</button>
+            </span>
+          ))}
+          {!full && (
+            <input list="gp-styles" value={typed} placeholder={picked.length ? "+ un autre" : "tous"} maxLength={40}
+              onChange={(e) => {
+                const v = e.target.value;
+                // Choix dans la liste proposée, ou virgule : ajouté tout de suite
+                if (v.endsWith(",") || styles.some((s) => s === v)) addStyle(v); else setTyped(v);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && typed.trim()) { e.preventDefault(); addStyle(typed); }
+                else if (e.key === "Backspace" && !typed && picked.length) setPicked((ps) => ps.slice(0, -1));
+              }} />
+          )}
+          <datalist id="gp-styles">{styles.filter((s) => !picked.includes(s)).map((s) => <option key={s} value={s} />)}</datalist>
         </label>
         <div className="gp-field" role="radiogroup" aria-label="Mélange">
           <span>Mélange</span>
@@ -233,7 +261,7 @@ function Editor({ d, busy, edit, action, onDelete, setJob, onExported, flush, to
         <input className="gp-name" value={d.name} maxLength={100} aria-label="Nom de la playlist" disabled={locked}
           onChange={(e) => edit({ name: e.target.value })} />
         <div className="muted gp-meta">
-          {plural(tracks.length, "titre")} · {total(tracks)} · {momentLabel(d.prompt.moment)}{d.prompt.style ? ` · ${d.prompt.style}` : ""} · {MIXES.find((m) => m.id === d.prompt.mix)?.label}
+          {plural(tracks.length, "titre")} · {total(tracks)} · {promptLabel(d.prompt)} · {MIXES.find((m) => m.id === d.prompt.mix)?.label}
         </div>
       </div>
 
