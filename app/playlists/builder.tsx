@@ -142,23 +142,20 @@ function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: 
             onClick={() => setMoment(m.label)}>{m.emoji} {m.label}</button>
         ))}
       </div>
-      <div className="gp-options">
-        <label className="gp-opt">
-          <span className="eyebrow">Style (facultatif)</span>
-          <input className="input" list="gp-styles" value={style} placeholder="tous styles" maxLength={40} onChange={(e) => setStyle(e.target.value)} />
+      <div className="gp-bar-row">
+        <label className="gp-field gp-style">
+          <span>Style</span>
+          <input list="gp-styles" value={style} placeholder="tous" maxLength={40} onChange={(e) => setStyle(e.target.value)} />
+          {style && <button type="button" className="chip-x" aria-label="Effacer le style" onClick={() => setStyle("")}>✕</button>}
           <datalist id="gp-styles">{styles.map((s) => <option key={s} value={s} />)}</datalist>
         </label>
-        <div className="gp-opt">
-          <span className="eyebrow">Mélange</span>
-          <span className="gp-seg">
-            {MIXES.map((m) => <button type="button" key={m.id} className={mix === m.id ? "on" : ""} title={m.hint} onClick={() => setMix(m.id)}>{m.label}</button>)}
-          </span>
+        <div className="gp-field" role="radiogroup" aria-label="Mélange">
+          <span>Mélange</span>
+          {MIXES.map((m) => <button type="button" key={m.id} role="radio" aria-checked={mix === m.id} className={mix === m.id ? "on" : ""} title={m.hint} onClick={() => setMix(m.id)}>{m.label}</button>)}
         </div>
+        <button className="btn gp-go" disabled={!ok}>{busy ? "Préparation…" : "Générer la playlist"}</button>
       </div>
-      <div className="gp-form-foot">
-        <span className="muted">Préparée avec Deezer et tes goûts : aucun appel Spotify avant la création.</span>
-        <button className="btn" disabled={!ok}>{busy ? "Préparation…" : "Générer la playlist"}</button>
-      </div>
+      <p className="gp-hint">{MIXES.find((m) => m.id === mix)?.hint} Préparée avec Deezer et tes goûts : aucun appel Spotify avant la création.</p>
       {error && <p className="error">{error}</p>}
     </form>
   );

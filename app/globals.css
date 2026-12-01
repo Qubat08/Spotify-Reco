@@ -504,14 +504,6 @@ kbd { font-family: inherit; font-size: 0.72rem; padding: 1px 6px; border-radius:
 .gp-sentence .input { font-size: 1.05rem; font-weight: 600; }
 .gp-count { width: 84px; text-align: center; }
 .gp-moment { flex: 1; min-width: 220px; }
-.gp-options { display: flex; flex-wrap: wrap; gap: 18px 28px; align-items: flex-start; }
-.gp-opt { display: flex; flex-direction: column; gap: 8px; }
-.gp-opt .input { padding: 10px 14px; min-width: 200px; }
-.gp-seg { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); }
-.gp-seg button { border: none; background: transparent; color: var(--muted); font: inherit; font-size: 0.88rem; font-weight: 600; padding: 8px 14px; border-radius: 999px; cursor: pointer; }
-.gp-seg button.on { background: var(--accent); color: #04120a; }
-.gp-form-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.gp-form-foot .muted { font-size: 0.82rem; }
 .gp-drafts { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .gp-draft { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 14px; text-align: left; cursor: pointer; font: inherit; color: var(--text);
   background: var(--surface); border: 1px solid var(--border); transition: background 0.15s ease, border-color 0.15s ease; }
@@ -639,3 +631,18 @@ kbd { font-family: inherit; font-size: 0.72rem; padding: 1px 6px; border-radius:
 .autoplay-toggle input:checked + .switch::after { transform: translateX(14px); background: var(--accent); }
 .autoplay-toggle input:focus-visible + .switch { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tag-msg.flash { margin-bottom: 14px; text-align: center; }
+/* Barre « Style · Mélange · Générer » : même hauteur pour tout, libellés intégrés */
+.gp-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.gp-field { display: inline-flex; align-items: center; gap: 2px; height: 46px; padding: 4px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border); transition: border-color 0.15s ease; }
+.gp-field:focus-within { border-color: rgba(30, 215, 96, 0.5); }
+.gp-field > span { padding: 0 10px 0 12px; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.gp-field > button:not(.chip-x) { height: 100%; border: none; background: transparent; color: var(--muted); font: inherit; font-size: 0.88rem; font-weight: 600;
+  padding: 0 14px; border-radius: 999px; cursor: pointer; transition: color 0.15s ease, background 0.15s ease; }
+.gp-field > button:not(.chip-x):hover { color: var(--text); }
+.gp-field > button.on { background: var(--accent); color: #04120a; }
+.gp-style input { width: 150px; height: 100%; border: none; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 0.92rem; padding: 0 6px; }
+.gp-style .chip-x { margin-right: 8px; }
+.gp-go { margin-left: auto; }
+.gp-hint { font-size: 0.8rem; margin-top: -6px; }
+@media (max-width: 640px) { .gp-go { margin-left: 0; width: 100%; } .gp-field { flex-wrap: nowrap; } }
