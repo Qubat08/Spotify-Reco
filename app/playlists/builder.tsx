@@ -187,7 +187,7 @@ function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: 
               {suggestions.map((s) => (
                 <button type="button" key={s.value} role="option" aria-selected={false} className={s.custom ? "custom" : ""}
                   onMouseDown={(e) => { e.preventDefault(); addStyle(s.value); }}>
-                  {s.custom ? <>＋ Ajouter « {s.value} »</> : s.value}
+                  {s.custom ? <>+ Ajouter « {s.value} »</> : s.value}
                 </button>
               ))}
             </div>
@@ -286,7 +286,7 @@ function Editor({ d, busy, edit, action, onDelete, setJob, onExported, flush, to
           title="Nouvelle sélection pour le même moment ; les titres épinglés 📌 restent à leur place.">
           {busy === "regenerate" ? "Régénération…" : `↻ Régénérer${tracks.some((t) => t.locked) ? " (garde les 📌)" : ""}`}
         </button>
-        <button className="btn secondary" disabled={locked} onClick={() => addSuggestions(5)}>＋ 5 suggestions</button>
+        <button className="btn secondary" disabled={locked} onClick={() => addSuggestions(5)}>+ 5 suggestions</button>
         <button className="btn secondary" disabled={locked} onClick={() => setAdding((a) => !a)}>{adding ? "Fermer la recherche" : "🔍 Ajouter un titre"}</button>
         <button className="btn ghost" disabled={locked} onClick={onDelete}>Supprimer</button>
       </div>
@@ -407,7 +407,7 @@ function AddSearch({ inList, onAdd, preview }: { inList: Set<string>; onAdd: (t:
               <span className="dup-entry-meta"><span>{t.artist}</span>{t.album && <span>{t.album}</span>}</span>
             </span>
             <span className="gp-dur">{t.ms ? mmss(t.ms) : ""}</span>
-            <button className="btn ghost" disabled={have} onClick={() => onAdd(t)}>{have ? "Déjà dedans" : "＋ Ajouter"}</button>
+            <button className="btn ghost" disabled={have} onClick={() => onAdd(t)}>{have ? "Déjà dedans" : "+ Ajouter"}</button>
           </div>
         );
       })}

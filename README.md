@@ -69,6 +69,9 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
     <td><img src="docs/screenshots/doublons.jpg" alt="Chasse aux doublons"><p align="center"><b>Chasse aux doublons</b><br><sub>Même fiche en double, remaster, autres versions (live…), avec écoute de chaque version.</sub></p></td>
     <td><img src="docs/screenshots/doublons-confirmation.jpg" alt="Confirmation du retrait"><p align="center"><b>Confirmation du retrait</b><br><sub>Rien n'est retiré sans ta validation.</sub></p></td>
   </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/screenshots/playlists-sur-mesure.jpg" alt="Playlist sur mesure" width="520"><p align="center"><b>Playlist sur mesure</b><br><sub>« 15 titres pour courir », rock + électro : préparée dans le site, retouchable, créée sur Spotify d'un clic.</sub></p></td>
+  </tr>
 </table>
 
 <details>
