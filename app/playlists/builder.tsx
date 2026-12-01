@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Draft, GTrack, Prompt } from "@/lib/genPlaylist";
 import type { ExportJob } from "@/lib/genExport";
 import type { TasteTrack } from "@/lib/taste";
-import { MOMENTS, MIXES, COUNTS, MAX_COUNT, momentLabel, type Mix } from "@/lib/moments";
+import { MOMENTS, MIXES, MAX_COUNT, momentLabel, type Mix } from "@/lib/moments";
 import { usePlayer } from "../player";
 
 type D = Draft & { job?: ExportJob | null };
@@ -120,16 +120,18 @@ export default function Builder({ initialDrafts, styles }: { initialDrafts: D[];
 /* ---------- Nouvelle playlist ---------- */
 function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: boolean; error: string | null; onGenerate: (p: Prompt) => void }) {
   const [moment, setMoment] = useState("");
-  const [count, setCount] = useState(30);
+  // Texte libre pendant la saisie (sinon « 1 » devenait 5 avant de pouvoir taper « 10 ») ; borné à la validation.
+  const [countText, setCountText] = useState("30");
+  const count = Math.min(MAX_COUNT, Math.max(5, Math.round(Number(countText) || 30)));
   const [style, setStyle] = useState("");
   const [mix, setMix] = useState<Mix>("balanced");
   const ok = moment.trim().length > 0 && !busy;
-  const submit = (e?: React.FormEvent) => { e?.preventDefault(); if (ok) onGenerate({ moment: moment.trim(), count, mix, ...(style.trim() ? { style: style.trim() } : {}) }); };
+  const submit = (e?: React.FormEvent) => { e?.preventDefault(); setCountText(String(count)); if (ok) onGenerate({ moment: moment.trim(), count, mix, ...(style.trim() ? { style: style.trim() } : {}) }); };
   return (
     <form className="card gp-form" onSubmit={submit}>
       <div className="gp-sentence">
-        <input className="input gp-count" type="number" min={5} max={MAX_COUNT} value={count} aria-label="Nombre de titres"
-          onChange={(e) => setCount(Math.min(MAX_COUNT, Math.max(5, Number(e.target.value) || 5)))} />
+        <input className="input gp-count" type="number" min={5} max={MAX_COUNT} value={countText} aria-label="Nombre de titres"
+          onChange={(e) => setCountText(e.target.value)} onBlur={() => setCountText(String(count))} />
         <span>titres pour</span>
         <input className="input gp-moment" value={moment} placeholder="courir, travailler, un dîner entre amis…" maxLength={60}
           onChange={(e) => setMoment(e.target.value)} aria-label="Pour quel moment ?" />
@@ -141,10 +143,6 @@ function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: 
         ))}
       </div>
       <div className="gp-options">
-        <label className="gp-opt">
-          <span className="eyebrow">Nombre</span>
-          <span className="chips">{COUNTS.map((n) => <button type="button" key={n} className={`chip${count === n ? " on" : ""}`} onClick={() => setCount(n)}>{n}</button>)}</span>
-        </label>
         <label className="gp-opt">
           <span className="eyebrow">Style (facultatif)</span>
           <input className="input" list="gp-styles" value={style} placeholder="tous styles" maxLength={40} onChange={(e) => setStyle(e.target.value)} />

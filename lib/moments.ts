@@ -30,5 +30,4 @@ export const momentOf = (text: string) => {
 // Libellé affiché : « Courir », ou le texte libre tel que saisi.
 export const momentLabel = (text: string) => momentOf(text)?.label ?? text.trim();
 
-export const COUNTS = [15, 30, 50];
 export const MAX_COUNT = 100;
