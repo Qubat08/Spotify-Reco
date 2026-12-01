@@ -4,7 +4,7 @@ import { getAccessToken } from "@/lib/session";
 import { nextReco, type Reco } from "@/lib/reco";
 import { updateFeedback } from "@/lib/feedback";
 import { RateLimitError } from "@/lib/spotify";
-import { recoSource } from "@/lib/lastfm";
+import { recoSource } from "@/lib/deezer";
 import { debug, warn } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
@@ -32,9 +32,9 @@ export async function POST(req: NextRequest) {
   }
   try {
     const reco = await nextReco(token, style);
-    const { source, lastfmError } = recoSource();
+    const { source } = recoSource();
     debug("api", `/api/reco/feedback → ${reco ? "1 titre" : "aucun titre"} via ${source} (${Date.now() - t0} ms)`);
-    return NextResponse.json({ reco, likes, source, lastfmError });
+    return NextResponse.json({ reco, likes, source });
   } catch (e) {
     if (e instanceof RateLimitError) { warn("api", `/api/reco/feedback → pause Spotify ${e.retryAfter} s`); return NextResponse.json({ error: e.message, retryAfter: e.retryAfter, likes }, { status: 429 }); }
     console.error("[api] /api/reco/feedback → erreur :", e instanceof Error ? e.stack ?? e.message : e);

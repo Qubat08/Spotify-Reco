@@ -12,7 +12,6 @@ const CUSTOM_KEY = "spotifyReco.customStyles";
 const load = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 // Logs de debug dans la console du navigateur (F12). Pour les couper : localStorage.setItem("spotifyReco.debug", "0").
 const dlog = (...a: unknown[]) => { try { if (localStorage.getItem("spotifyReco.debug") === "0") return; } catch { /* ignoré */ } console.info("%c[Découvrir]", "color:#1db954;font-weight:bold", ...a); };
-let warnedSource = false;
 // fetch + JSON avec logs (adresse, statut HTTP, durée, réponse résumée).
 async function apiJson(url: string, init?: RequestInit) {
   const t0 = performance.now();
@@ -24,10 +23,6 @@ async function apiJson(url: string, init?: RequestInit) {
   const ms = Math.round(performance.now() - t0);
   const summary = d.reco ? `« ${d.reco.artist} — ${d.reco.name} » (${d.reco.why})` : d.retryAfter ? `pause ${d.retryAfter} s` : d.error ? `erreur : ${d.error}` : d.reco === null ? "aucun titre" : "ok";
   (res.ok ? dlog : console.warn)(`← ${res.status} ${url} en ${ms} ms : ${summary}${d.source ? ` [source : ${d.source}]` : ""}`, d);
-  if (d.source === "deezer" && d.lastfmError && !warnedSource) {
-    warnedSource = true;
-    console.warn(`[Découvrir] Last.fm indisponible (${d.lastfmError}) : les découvertes viennent de Deezer.`);
-  }
   return d;
 }
 const save = (k: string, v: string | null) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* stockage indisponible */ } };
@@ -136,7 +131,7 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
     setTagCheck({ busy: true, msg: null, similar: [] });
     try {
       const r = await apiJson(`/api/reco/tag?q=${encodeURIComponent(q)}`);
-      if (!r.ok) { setTagCheck({ busy: false, msg: `Style inconnu sur Last.fm : « ${q} ».`, similar: r.similar ?? [] }); return; }
+      if (!r.ok) { setTagCheck({ busy: false, msg: `Style introuvable sur Deezer : « ${q} ».`, similar: r.similar ?? [] }); return; }
       const name = q.toLowerCase();
       const next = [name, ...custom.filter((c) => c !== name)].slice(0, 6);
       setCustom(next); save(CUSTOM_KEY, JSON.stringify(next));
@@ -295,7 +290,7 @@ export default function Discover({ initialLikes, styles, initialStyle, pausedUnt
       </section>
 
       <section className="discover-stage">
-        {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">{slow ? "Je ménage Spotify, encore un instant…" : `Je cherche des titres ${style ? `« ${style} » ` : ""}pour toi sur Last.fm…`}</p></div>}
+        {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">{slow ? "Je ménage Spotify, encore un instant…" : `Je cherche des titres ${style ? `« ${style} » ` : ""}pour toi sur Deezer…`}</p></div>}
         {longPause > 0 && (
           <div className="card pause-card">
             <h2>Spotify a mis le site en pause ☕</h2>

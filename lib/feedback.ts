@@ -49,7 +49,7 @@ export function updateFeedback(fn: (f: Feedback) => void | Promise<void>): Promi
 
 export const liked = (f: Feedback) => f.answers.filter((a) => a.liked);
 
-// Clé pour reconnaître un même titre entre Spotify et Last.fm (sans accents, « remaster », etc.).
+// Clé pour reconnaître un même titre entre Spotify et Deezer (sans accents, « remaster », etc.).
 export const norm = (s: string) =>
   s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
     .replace(/\s*[\(\[].*?[\)\]]/g, "")          // (feat. …), (Live), [Remastered]…

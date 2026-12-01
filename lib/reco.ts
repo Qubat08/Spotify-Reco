@@ -1,17 +1,17 @@
 // Moteur de découvertes : part de tes goûts (Spotify + questions + j'aime/j'aime pas),
-// demande à Last.fm des titres proches, filtre, puis retrouve chaque titre sur Spotify.
+// demande à Deezer des titres proches, filtre, puis retrouve chaque titre sur Spotify.
 import { spotifyGet, RateLimitError } from "./spotify";
 import { cachedSearch, storeSearch, countSearch } from "./searchCache";
 import { readTaste, fmt, type Taste, type TasteTrack, type Track } from "./taste";
 import { readProfile } from "./profile";
 import { readFeedback, updateFeedback, liked, norm, trackKey } from "./feedback";
 import { readLibrary, type Library } from "./library";
-import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar, recoSource } from "./lastfm";
+import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar, recoSource } from "./deezer";
 import { debug, warn } from "./log";
 
 export type Reco = TasteTrack & { why: string };
 
-// Pastilles de style (questions de départ) → tags Last.fm.
+// Pastilles de style (questions de départ) → styles (genres / playlists Deezer).
 export const STYLE_TAGS: Record<string, string[]> = {
   "Rock": ["rock"], "Pop": ["pop"], "Hip-hop / Rap": ["hip-hop", "rap", "hip hop"], "Électro": ["electronic", "electro", "house", "techno"],
   "Jazz": ["jazz"], "Classique": ["classical"], "Metal": ["metal", "heavy metal"], "Folk": ["folk"],
@@ -26,7 +26,7 @@ type Candidate = { name: string; artist: string; score: number; why: string; sam
 const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const firstArtist = (a: string) => a.split(",")[0].trim();
 
-// Style choisi (pastille ou texte libre) → tags Last.fm.
+// Style choisi (pastille ou texte libre) → styles (genres / playlists Deezer).
 export function styleTags(style: string): string[] {
   const hit = Object.keys(STYLE_TAGS).find((k) => k.toLowerCase() === style.trim().toLowerCase());
   return hit ? STYLE_TAGS[hit] : [style.trim().toLowerCase()];
@@ -73,7 +73,7 @@ function styleJobs(style: string, adventure: number, likes: ReturnType<typeof li
   const tags = styleTags(style);
   const tag = tags[0];
   const matches = (artistTagList: string[]) => artistTagList.some((x) => tags.some((tg) => x === tg || x.includes(tg)));
-  // Plus on est aventureux, plus on va loin dans les classements Last.fm (titres et artistes moins connus).
+  // Plus on est aventureux, plus on va loin dans les playlists Deezer (titres et artistes moins connus).
   const page = () => (adventure <= 2 ? 1 : adventure === 3 ? rand(1, 2) : rand(2, 5));
   const label = `Style : ${style}`;
   const jobs: Promise<Candidate[]>[] = [];
@@ -129,7 +129,7 @@ function styleJobs(style: string, adventure: number, likes: ReturnType<typeof li
   return jobs;
 }
 
-// Candidats Last.fm déjà filtrés (déjà likés, déjà proposés, artistes rejetés, styles bannis…) :
+// Candidats Deezer déjà filtrés (déjà likés, déjà proposés, artistes rejetés, styles bannis…) :
 // aucune recherche Spotify ici, elle se fait plus tard, un titre à la fois (voir la file plus bas).
 export async function candidates(token: string, count = 8, exclude: Set<string> = new Set(), tasteOverride?: Taste, style?: string, adventureOverride?: number): Promise<{ list: Candidate[]; knownIds: Set<string>; known: Set<string> }> {
   const [taste, profile, fb] = await Promise.all([tasteOverride ?? readTaste(token), readProfile(), readFeedback()]);
@@ -242,7 +242,7 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
     if (filtered.length >= count * 3) break;
   }
 
-  // Styles bannis : on regarde les tags Last.fm de l'artiste.
+  // Styles bannis : on regarde les genres Deezer de l'artiste.
   let allowed = filtered;
   if (bannedTags.length) {
     const tags = await mapLimit(filtered, 6, (c) => artistTags(c.artist));
@@ -251,7 +251,7 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
 
   const kinds = Object.entries(raw.reduce<Record<string, number>>((m, c) => { m[c.kind ?? "artist"] = (m[c.kind ?? "artist"] ?? 0) + 1; return m; }, {})).map(([k, n]) => `${k}=${n}`).join(" ");
   debug("reco", `candidats bruts=${raw.length} (${kinds || "aucun"}) → après filtres (déjà connus/proposés, artistes connus ou rejetés)=${filtered.length} → après styles bannis=${allowed.length} (${Date.now() - t0} ms)`);
-  if (!raw.length) warn("reco", `aucun candidat : la source ${src} n'a rien renvoyé${recoSource().lastfmError ? ` (Last.fm : ${recoSource().lastfmError})` : ""}.`);
+  if (!raw.length) warn("reco", `aucun candidat : la source ${src} n'a rien renvoyé.`);
   return { list: allowed, knownIds, known };
 }
 
@@ -268,7 +268,7 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
 }
 
 /* ---------- Files d'attente côté serveur (une par mode / style) ----------
- * La file garde des candidats Last.fm NON recherchés sur Spotify. On ne cherche que le titre
+ * La file garde des candidats Deezer NON recherchés sur Spotify. On ne cherche que le titre
  * à afficher, plus un seul d'avance, en commençant par ceux déjà connus du cache (0 appel). */
 type Q = { cands: Candidate[]; ready: Reco[]; filling: Promise<void> | null; resolving: Promise<void> | null };
 const g = globalThis as unknown as { __recoQueues2?: Map<string, Q> };
@@ -281,7 +281,7 @@ function getQueue(style?: string): Q {
   return q;
 }
 
-// Ajoute des candidats (Last.fm seulement, gratuit côté Spotify hors goûts/bibliothèque en cache).
+// Ajoute des candidats (Deezer seulement, gratuit côté Spotify hors goûts/bibliothèque en cache).
 function fillCandidates(token: string, style?: string): Promise<void> {
   const queue = getQueue(style);
   if (!queue.filling) {

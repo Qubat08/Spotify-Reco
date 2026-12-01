@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAccessToken } from "@/lib/session";
 import { nextReco } from "@/lib/reco";
 import { RateLimitError } from "@/lib/spotify";
-import { recoSource } from "@/lib/lastfm";
+import { recoSource } from "@/lib/deezer";
 import { debug, warn } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
@@ -15,9 +15,9 @@ export async function GET(req: NextRequest) {
   if (!token) { warn("api", "/api/reco/next : non connecté (cookie Spotify absent ou expiré)"); return NextResponse.json({ error: "non connecté" }, { status: 401 }); }
   try {
     const reco = await nextReco(token, style);
-    const { source, lastfmError } = recoSource();
+    const { source } = recoSource();
     debug("api", `/api/reco/next → ${reco ? "1 titre" : "aucun titre"} via ${source} (${Date.now() - t0} ms)`);
-    return NextResponse.json({ reco, source, lastfmError });
+    return NextResponse.json({ reco, source });
   } catch (e) {
     if (e instanceof RateLimitError) { warn("api", `/api/reco/next → pause Spotify ${e.retryAfter} s`); return NextResponse.json({ error: e.message, retryAfter: e.retryAfter }, { status: 429 }); }
     console.error("[api] /api/reco/next → erreur :", e instanceof Error ? e.stack ?? e.message : e);

@@ -1,47 +1,81 @@
-// Source de secours quand Last.fm est indisponible (ex. clé refusée : « Pro Required »).
-// API publique Deezer : gratuite, sans clé. Mêmes fonctions et mêmes formats que lib/lastfm.ts.
-// Limite Deezer : ~50 requêtes / 5 s ; on reste à 6 en parallèle et on met tout en cache 1 h.
+// Source des découvertes : API publique Deezer (gratuite, sans clé).
+// Artistes similaires, titres phares, radio d'un artiste, genres, playlists par style.
+// (Last.fm a été abandonné le 01/12/2026 : sa clé gratuite est refusée, « Pro Required ».)
+// Limite Deezer : 50 requêtes / 5 s par adresse IP. On s'impose 40 / 5 s (budget glissant : au-delà on patiente),
+// 6 requêtes en parallèle au plus, et en cas de « quota dépassé » une pause commune de 5 s avant de réessayer.
+// Cache mémoire : 24 h pour ce qui ne bouge pas (id d'artiste, genres d'album), 1 h pour le reste.
 import { debug, warn } from "./log";
 
 const API = "https://api.deezer.com/";
 const TTL = 60 * 60 * 1000;
-const cache = new Map<string, { at: number; data: unknown }>();
+const LONG_TTL = 24 * 60 * 60 * 1000;
+const MAX_CACHE = 5000;
+const BUDGET = { windowMs: 5000, max: 40 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-let inFlight = 0;
-const waiters: (() => void)[] = [];
-const stats = { calls: 0, cacheHits: 0, errors: 0 };
-export const deezerStats = () => ({ ...stats, cached: cache.size });
+type St = { cache: Map<string, { at: number; ttl: number; data: unknown }>; inFlight: number; waiters: (() => void)[]; times: number[]; pauseUntil: number;
+  stats: { calls: number; cacheHits: number; errors: number; quotaHits: number; budgetWaits: number } };
+const G = globalThis as unknown as { __deezer?: St };
+const st: St = G.__deezer ?? (G.__deezer = { cache: new Map(), inFlight: 0, waiters: [], times: [], pauseUntil: 0,
+  stats: { calls: 0, cacheHits: 0, errors: 0, quotaHits: 0, budgetWaits: 0 } });
+
+export const deezerStats = () => {
+  const now = Date.now();
+  return { ...st.stats, last5s: st.times.filter((t) => now - t < BUDGET.windowMs).length, cached: st.cache.size,
+    pause: st.pauseUntil > now ? `${Math.ceil((st.pauseUntil - now) / 1000)} s` : null };
+};
+export const recoSource = () => ({ source: "deezer" as const, deezer: deezerStats() });
+
+// Attend une place dans le budget (et la fin d'une éventuelle pause « quota »).
+async function takeBudget() {
+  for (;;) {
+    const now = Date.now();
+    st.times = st.times.filter((t) => now - t < BUDGET.windowMs);
+    const wait = Math.max(st.pauseUntil - now, st.times.length < BUDGET.max ? 0 : st.times[0] + BUDGET.windowMs - now);
+    if (wait <= 0) { st.times.push(now); return; }
+    st.stats.budgetWaits++;
+    await sleep(wait + 20);
+  }
+}
 
 async function call<T>(path: string): Promise<T | null> {
-  const hit = cache.get(path);
-  if (hit && Date.now() - hit.at < TTL) { stats.cacheHits++; return hit.data as T; }
-  while (inFlight >= 6) await new Promise<void>((r) => waiters.push(r));
-  inFlight++;
+  const hit = st.cache.get(path);
+  if (hit && Date.now() - hit.at < hit.ttl) { st.stats.cacheHits++; return hit.data as T; }
+  while (st.inFlight >= 6) await new Promise<void>((r) => st.waiters.push(r));
+  st.inFlight++;
   try {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      stats.calls++;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await takeBudget();
+      st.stats.calls++;
       const res = await fetch(API + path, { cache: "no-store", headers: { "Accept-Language": "en" } });
-      if (!res.ok) { stats.errors++; warn("deezer", `${path} → HTTP ${res.status}`); return null; }
+      if (!res.ok) { st.stats.errors++; warn("deezer", `${path} → HTTP ${res.status}`); return null; }
       const data = await res.json();
       if (data?.error) {
-        if (data.error.code === 4) { await sleep(1000 * (attempt + 1)); continue; } // quota : on patiente
-        stats.errors++;
+        if (data.error.code === 4) { // quota dépassé : pause commune à toutes les requêtes, puis nouvel essai
+          st.stats.quotaHits++;
+          if (st.pauseUntil < Date.now()) warn("deezer", `quota dépassé (${st.times.length} appels sur 5 s) : pause de 5 s`);
+          st.pauseUntil = Math.max(st.pauseUntil, Date.now() + 5000);
+          continue;
+        }
+        st.stats.errors++;
         warn("deezer", `${path} → ${data.error.type ?? ""} ${data.error.message ?? ""}`);
         return null;
       }
-      cache.set(path, { at: Date.now(), data });
+      const ttl = /^search\/artist|^album\//.test(path) ? LONG_TTL : TTL;
+      if (st.cache.size >= MAX_CACHE) st.cache.delete(st.cache.keys().next().value!);
+      st.cache.set(path, { at: Date.now(), ttl, data });
       return data as T;
     }
-    warn("deezer", `${path} → quota dépassé`);
+    st.stats.errors++;
+    warn("deezer", `${path} → abandon après plusieurs « quota dépassé »`);
     return null;
   } catch (e) {
-    stats.errors++;
+    st.stats.errors++;
     warn("deezer", `${path} → erreur réseau :`, e instanceof Error ? e.message : e);
     return null;
   } finally {
-    inFlight--;
-    waiters.shift()?.();
+    st.inFlight--;
+    st.waiters.shift()?.();
   }
 }
 
@@ -87,8 +121,9 @@ export async function similarTracks(artist: string, _track: string, limit = 30) 
 export async function artistTags(artist: string): Promise<string[]> {
   const id = await artistId(artist);
   if (!id) return [];
-  const top = await call<{ data?: DzTrack[] }>(`artist/${id}/top?limit=3`);
-  const albums = [...new Set((top?.data ?? []).map((t) => t.album?.id).filter(Boolean))].slice(0, 2);
+  // Le titre n°1 suffit (1 album = 1 appel) : on ménage le quota Deezer.
+  const top = await call<{ data?: DzTrack[] }>(`artist/${id}/top?limit=5`);
+  const albums = [...new Set((top?.data ?? []).map((t) => t.album?.id).filter(Boolean))].slice(0, 1);
   const genres = (await Promise.all(albums.map((a) => call<{ genres?: { data?: { name: string }[] } }>(`album/${a}`))))
     .flatMap((al) => al?.genres?.data ?? []).map((g) => g.name.toLowerCase());
   const out = new Set<string>();
