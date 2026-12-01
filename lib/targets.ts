@@ -64,7 +64,7 @@ async function saveToLibrary(token: string, ids: string[]) {
 }
 
 export async function addToTarget(token: string, target: { id?: string; newName?: string }, tracks?: AddTrack[]):
-  Promise<{ added: number; skipped: number; target: { id: string; name: string }; url: string }> {
+  Promise<{ added: number; skipped: number; target: { id: string; name: string }; url: string; addedTracks: AddTrack[] }> {
   const fb = await readFeedback();
   const list = tracks?.length ? tracks : liked(fb).slice().reverse(); // par défaut : tous les coups de cœur, du plus ancien au plus récent
 
@@ -122,7 +122,7 @@ export async function addToTarget(token: string, target: { id?: string; newName?
     }
   }
   return {
-    added: toAdd.length, skipped: list.length - toAdd.length, target: { id, name },
+    added: toAdd.length, skipped: list.length - toAdd.length, target: { id, name }, addedTracks: toAdd,
     url: id === "liked" ? "spotify:collection:tracks" : `spotify:playlist:${id}`,
   };
 }
