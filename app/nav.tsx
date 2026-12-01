@@ -1,4 +1,5 @@
 import Link from "next/link";
+import AccountMenu from "./account-menu";
 
 // Barre du haut, commune à toutes les pages.
 export default function Nav({ user, active }: { user?: { name: string; image: string | null } | null; active?: "home" | "discover" | "history" | "dupes" }) {
@@ -13,18 +14,13 @@ export default function Nav({ user, active }: { user?: { name: string; image: st
           <nav className="nav-links">
             <Link href="/" className={active === "home" ? "on" : ""}>Accueil</Link>
             <Link href="/decouvrir" className={active === "discover" ? "on" : ""}>Découvrir</Link>
-            <Link href="/historique" className={active === "history" ? "on" : ""}>Historique</Link>
             <Link href="/doublons" className={active === "dupes" ? "on" : ""}>Doublons</Link>
           </nav>
         )}
       </div>
       {user && (
         <div className="nav-right">
-          <span className="nav-name">{user.name}</span>
-          {user.image
-            ? <img className="avatar" src={user.image} alt="" />
-            : <span className="avatar">{user.name.charAt(0).toUpperCase()}</span>}
-          <a className="btn ghost" href="/api/auth/logout">Déconnexion</a>
+          <AccountMenu name={user.name} image={user.image} active={active === "history"} />
         </div>
       )}
     </header>

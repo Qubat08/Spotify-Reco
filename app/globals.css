@@ -294,8 +294,7 @@ body:has(.player-bar.open) main { padding-bottom: 140px; }
 .nav-links a.on { color: var(--text); background: var(--surface-hover); }
 @media (max-width: 560px) {
   .nav-left { gap: 12px; min-width: 0; } .brand { font-size: 0; gap: 0; }
-  /* 4 liens : ils défilent horizontalement plutôt que d'élargir la page */
-  .nav-links { overflow-x: auto; scrollbar-width: none; min-width: 0; } .nav-links a { padding: 6px 10px; font-size: 0.85rem; white-space: nowrap; }
+  .nav-links a { padding: 6px 10px; font-size: 0.85rem; white-space: nowrap; }
 }
 
 /* ---------- Découvrir ---------- */
@@ -550,3 +549,16 @@ kbd { font-family: inherit; font-size: 0.72rem; padding: 1px 6px; border-radius:
 .hist-badge.add { background: rgba(124, 92, 255, 0.18); color: #b6a4ff; }
 @media (max-width: 560px) { .track.hist-row { grid-template-columns: 48px 1fr 28px; } .hist-meta { grid-column: 2 / 3; align-items: flex-start; text-align: left; } }
 .hist-more { display: flex; justify-content: center; margin-top: 16px; }
+
+/* ---------- Menu du compte ---------- */
+.account { position: relative; }
+.account-btn { display: flex; align-items: center; gap: 10px; background: transparent; border: 1px solid transparent; color: inherit;
+  padding: 4px 8px 4px 12px; border-radius: 999px; cursor: pointer; font: inherit; transition: background 0.15s ease; }
+.account-btn:hover, .account-btn.on { background: var(--surface-hover); border-color: var(--border); }
+.account-caret { color: var(--muted); font-size: 0.7rem; }
+.account-menu { position: absolute; right: 0; top: calc(100% + 8px); min-width: 240px; padding: 6px; z-index: 20;
+  background: #14141c; border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 20px 50px -12px rgba(0, 0, 0, 0.8);
+  display: flex; flex-direction: column; }
+.account-menu a { padding: 10px 12px; border-radius: 10px; font-size: 0.9rem; font-weight: 600; color: var(--text); }
+.account-menu a:hover, .account-menu a.on { background: var(--surface-hover); }
+.account-menu a.danger { color: var(--danger); border-top: 1px solid var(--border); border-radius: 0 0 10px 10px; margin-top: 4px; }
