@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 // Barre du haut, commune à toutes les pages.
-export default function Nav({ user, active }: { user?: { name: string; image: string | null } | null; active?: "home" | "discover" | "dupes" }) {
+export default function Nav({ user, active }: { user?: { name: string; image: string | null } | null; active?: "home" | "discover" | "history" | "dupes" }) {
   return (
     <header className="nav">
       <div className="nav-left">
@@ -13,6 +13,7 @@ export default function Nav({ user, active }: { user?: { name: string; image: st
           <nav className="nav-links">
             <Link href="/" className={active === "home" ? "on" : ""}>Accueil</Link>
             <Link href="/decouvrir" className={active === "discover" ? "on" : ""}>Découvrir</Link>
+            <Link href="/historique" className={active === "history" ? "on" : ""}>Historique</Link>
             <Link href="/doublons" className={active === "dupes" ? "on" : ""}>Doublons</Link>
           </nav>
         )}

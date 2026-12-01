@@ -10,12 +10,15 @@ export function loadLastTarget(): LastTarget | null {
 }
 function saveLastTarget(t: LastTarget) { try { localStorage.setItem(LAST_TARGET_KEY, JSON.stringify(t)); } catch { /* stockage indisponible */ } }
 
+// D'où vient l'ajout sur la page Découvrir (pour l'historique) : style ou playlist enrichie.
+export type AddFrom = { style?: string | null; playlist?: string | null; playlistName?: string | null };
+
 export type AddResult = { added: number; skipped: number; target: LastTarget; url: string };
 
 // Appel commun (fenêtre et bouton rapide).
-export async function addTo(target: { id?: string; newName?: string }, tracks?: AddTrack[]): Promise<AddResult> {
+export async function addTo(target: { id?: string; newName?: string }, tracks?: AddTrack[], from?: AddFrom): Promise<AddResult> {
   const r = await fetch("/api/reco/add", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ target: target.id, newName: target.newName, tracks }) }).then((r) => r.json());
+    body: JSON.stringify({ target: target.id, newName: target.newName, tracks, from }) }).then((r) => r.json());
   if (r.error) { const e = new Error(r.error) as Error & { reconnect?: boolean }; e.reconnect = r.reconnect; throw e; }
   saveLastTarget(r.target);
   return r;
@@ -27,8 +30,9 @@ export function resultText(r: AddResult) {
   return `${r.added} titre${r.added > 1 ? "s" : ""} ajouté${r.added > 1 ? "s" : ""} à ${where} ✓${r.skipped ? ` (${r.skipped} déjà présent${r.skipped > 1 ? "s" : ""})` : ""}`;
 }
 
-export default function Picker({ tracks, title, onClose, onDone }: {
+export default function Picker({ tracks, title, from, onClose, onDone }: {
   tracks?: AddTrack[];          // absent = tous les coups de cœur
+  from?: AddFrom;
   title: string;
   onClose: () => void;
   onDone: (r: AddResult) => void;
@@ -61,7 +65,7 @@ export default function Picker({ tracks, title, onClose, onDone }: {
 
   async function choose(target: { id?: string; newName?: string }, key: string) {
     setBusy(key); setError(null);
-    try { onDone(await addTo(target, tracks)); }
+    try { onDone(await addTo(target, tracks, from)); }
     catch (e) { setError({ text: (e as Error).message, reconnect: (e as { reconnect?: boolean }).reconnect }); setBusy(null); }
   }
 

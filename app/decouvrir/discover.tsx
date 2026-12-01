@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Reco } from "@/lib/reco";
 import { usePlayer, PlayableTrack } from "../player";
 import { appUri } from "@/lib/links";
-import Picker, { addTo, loadLastTarget, resultText, type AddResult, type LastTarget } from "./picker";
+import Picker, { addTo, type AddFrom, loadLastTarget, resultText, type AddResult, type LastTarget } from "./picker";
 
 const STYLE_KEY = "spotifyReco.style";
 const CUSTOM_KEY = "spotifyReco.customStyles";
@@ -169,11 +169,13 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
   };
 
   // Ajout direct du titre affiché à la playlist enrichie.
+  const addFrom = (): AddFrom => ({ style: styleRef.current, playlist: playlistRef.current?.id, playlistName: playlistRef.current?.name });
+
   async function addToCurrentPlaylist() {
     const pl = playlistRef.current;
     if (!reco || !pl) return;
     setCardMsg("Ajout…");
-    try { const r = await addTo({ id: pl.id }, [reco]); setLastTarget(r.target); setCardMsg(resultText(r)); }
+    try { const r = await addTo({ id: pl.id }, [reco], addFrom()); setLastTarget(r.target); setCardMsg(resultText(r)); }
     catch (e) { setCardMsg(`Erreur : ${(e as Error).message}`); }
   }
 
@@ -214,7 +216,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     try {
       const [res] = await Promise.all([
         apiJson("/api/reco/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ track: reco, liked, style: styleRef.current, playlist: playlistRef.current?.id }) }),
+          body: JSON.stringify({ track: reco, liked, style: styleRef.current, playlist: playlistRef.current?.id, playlistName: playlistRef.current?.name }) }),
         wait,
       ]);
       if (id !== requestId.current) return; // le style a changé entre-temps
@@ -296,7 +298,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
   async function quickAdd() {
     if (!lastTarget) { setPicker({ title: "Ajouter mes coups de cœur à…" }); return; }
     setAddState({ busy: true, msg: null, url: null });
-    try { added(await addTo({ id: lastTarget.id })); }
+    try { added(await addTo({ id: lastTarget.id }, undefined, addFrom())); }
     catch (e) {
       const reconnect = (e as { reconnect?: boolean }).reconnect;
       setAddState({ busy: false, url: null, reconnect, msg: reconnect ? "Spotify demande une nouvelle autorisation." : `Erreur : ${(e as Error).message}` });
@@ -435,7 +437,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
         </div>
       </section>
 
-      {picker && <Picker tracks={picker.tracks} title={picker.title} onClose={() => setPicker(null)} onDone={added} />}
+      {picker && <Picker tracks={picker.tracks} title={picker.title} from={addFrom()} onClose={() => setPicker(null)} onDone={added} />}
 
       {undo && (
         <div className="toast" role="status">
