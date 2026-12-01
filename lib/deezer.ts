@@ -175,3 +175,39 @@ export async function tagInfo(tag: string): Promise<{ name: string; reach: numbe
   debug("deezer", `style « ${tag} » : ${d.total ?? 0} playlists`);
   return { name: tag, reach: d.total ?? d.data.length };
 }
+
+/* ---------- Titres complets (page « Playlists ») ----------
+ * Pour fabriquer une playlist on garde tout ce que Deezer donne sur un titre : pochette, extrait de 30 s,
+ * durée et ISRC (code unique de l'enregistrement : il permet de retrouver le titre exact sur Spotify). */
+export type DzFull = { dz: number; name: string; artist: string; album: string; image: string | null; preview: string | null; ms: number; isrc?: string };
+type DzRich = DzTrack & { id: number; duration?: number; preview?: string; isrc?: string; readable?: boolean;
+  album?: { id: number; title?: string; cover_medium?: string; cover_small?: string } };
+const full = (t: DzRich): DzFull => ({
+  dz: t.id, name: title(t), artist: t.artist.name, album: t.album?.title ?? "",
+  image: t.album?.cover_medium ?? t.album?.cover_small ?? null, preview: t.preview || null,
+  ms: (t.duration ?? 0) * 1000, ...(t.isrc ? { isrc: t.isrc } : {}),
+});
+const playable = (t: DzRich) => t?.id && t.artist?.name && t.readable !== false;
+
+export type DzPlaylist = { id: number; title: string; tracks: number; fans?: number };
+// Playlists Deezer dont le nom correspond (ex. « running », « dinner jazz »), assez fournies pour être utiles.
+export async function searchPlaylists(query: string, min = 15): Promise<DzPlaylist[]> {
+  const d = await call<{ data?: { id: number; title: string; nb_tracks?: number }[] }>(`search/playlist?q=${q(query)}&limit=25`);
+  return (d?.data ?? []).filter((p) => (p.nb_tracks ?? 0) >= min).map((p) => ({ id: p.id, title: p.title, tracks: p.nb_tracks ?? 0 }));
+}
+
+export async function playlistTracksFull(id: number, limit = 100): Promise<DzFull[]> {
+  const d = await call<{ data?: DzRich[] }>(`playlist/${id}/tracks?limit=${Math.min(limit, 100)}`);
+  return (d?.data ?? []).filter(playable).map(full);
+}
+
+export async function searchTracksFull(query: string, limit = 12): Promise<DzFull[]> {
+  const d = await call<{ data?: DzRich[] }>(`search/track?q=${q(query)}&limit=${limit}`);
+  return (d?.data ?? []).filter(playable).map(full);
+}
+
+// Les liens d'extraits Deezer expirent au bout de quelques jours : on en redemande un frais.
+export async function trackFull(id: number): Promise<DzFull | null> {
+  const d = await call<DzRich>(`track/${id}`);
+  return d && playable(d) ? full(d) : null;
+}

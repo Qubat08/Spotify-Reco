@@ -1,0 +1,442 @@
+"use client";
+// Page Playlists : on décrit le moment (« 30 titres pour courir »), le site prépare la playlist,
+// on la retouche ici (tout est gardé sur le PC), puis on la crée sur Spotify d'un clic.
+// Écoute : extrait Deezer de 30 s (aucun appel Spotify) ; titre complet une fois le titre retrouvé sur Spotify.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Draft, GTrack, Prompt } from "@/lib/genPlaylist";
+import type { ExportJob } from "@/lib/genExport";
+import type { TasteTrack } from "@/lib/taste";
+import { MOMENTS, MIXES, MAX_COUNT, MAX_STYLES, momentLabel, promptLabel, type Mix } from "@/lib/moments";
+import { usePlayer } from "../player";
+
+type D = Draft & { job?: ExportJob | null };
+const key = (t: GTrack) => `${t.artist.toLowerCase()}|${t.name.toLowerCase()}`;
+const plural = (n: number, w: string) => `${n} ${w}${n > 1 ? "s" : ""}`;
+const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.round((ms % 60000) / 1000)).padStart(2, "0")}`;
+const total = (ts: GTrack[]) => {
+  const min = Math.round(ts.reduce((s, t) => s + t.ms, 0) / 60000);
+  return min >= 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")}` : `${min} min`;
+};
+const asSpotify = (t: GTrack): TasteTrack => ({ id: t.sp!, name: t.name, artist: t.artist, album: t.album, url: `https://open.spotify.com/track/${t.sp}`, image: t.image });
+
+async function api(url: string, init?: RequestInit & { json?: unknown }) {
+  const res = await fetch(url, init?.json !== undefined
+    ? { ...init, headers: { "Content-Type": "application/json" }, body: JSON.stringify(init.json) } : init);
+  const d = await res.json().catch(() => ({ error: `Réponse illisible (${res.status})` }));
+  if (!res.ok && !d.error) d.error = `Erreur ${res.status}`;
+  return d;
+}
+
+export default function Builder({ initialDrafts, styles }: { initialDrafts: D[]; styles: string[] }) {
+  const [drafts, setDrafts] = useState<D[]>(initialDrafts);
+  const [openId, setOpenId] = useState<string | null>(initialDrafts[0]?.id ?? null);
+  const [busy, setBusy] = useState<string | null>(null); // « generate », « regenerate », « refill »…
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 5000); return () => clearTimeout(t); }, [toast]);
+
+  const draft = drafts.find((d) => d.id === openId) ?? null;
+  const replace = (d: D) => setDrafts((ds) => [d, ...ds.filter((x) => x.id !== d.id)].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+  const patchLocal = (id: string, fn: (d: D) => D) => setDrafts((ds) => ds.map((d) => (d.id === id ? fn(d) : d)));
+
+  /* ---------- Enregistrement des retouches (regroupé, 600 ms après la dernière) ---------- */
+  const pending = useRef<Map<string, { name?: string; tracks?: GTrack[]; pool?: GTrack[] }>>(new Map());
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flush = useCallback(async () => {
+    timer.current = null;
+    const all = [...pending.current]; pending.current.clear();
+    for (const [id, edit] of all) {
+      const d = await api("/api/playlists", { method: "PUT", json: { id, ...edit } });
+      if (d.error) setToast(`Retouche non enregistrée : ${d.error}`);
+      else patchLocal(id, (x) => ({ ...x, updatedAt: d.draft.updatedAt }));
+    }
+  }, []);
+  useEffect(() => {
+    const save = () => { if (timer.current) { clearTimeout(timer.current); void flush(); } };
+    window.addEventListener("beforeunload", save);
+    return () => { window.removeEventListener("beforeunload", save); save(); };
+  }, [flush]);
+  function edit(id: string, change: { name?: string; tracks?: GTrack[]; pool?: GTrack[] }) {
+    patchLocal(id, (d) => ({ ...d, ...change }));
+    pending.current.set(id, { ...pending.current.get(id), ...change });
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(flush, 600);
+  }
+
+  async function generate(prompt: Prompt) {
+    setBusy("generate"); setError(null);
+    const d = await api("/api/playlists", { method: "POST", json: { action: "generate", prompt } }).catch(() => ({ error: "Le site ne répond pas." }));
+    setBusy(null);
+    if (d.draft) { replace(d.draft); setOpenId(d.draft.id); }
+    if (d.error) setError(d.error);
+  }
+  async function action(id: string, act: "regenerate" | "refill") {
+    if (timer.current) { clearTimeout(timer.current); await flush(); } // les épingles doivent être enregistrées avant
+    setBusy(act);
+    const d = await api("/api/playlists", { method: "POST", json: { action: act, id } }).catch(() => ({ error: "Le site ne répond pas." }));
+    setBusy(null);
+    if (d.draft) replace({ ...d.draft, job: drafts.find((x) => x.id === id)?.job });
+    if (d.error) setToast(d.error);
+    return d.draft as D | undefined;
+  }
+  async function remove(id: string) {
+    if (!confirm("Supprimer cette playlist du site ? (Si elle a été créée sur Spotify, elle y reste.)")) return;
+    pending.current.delete(id);
+    await api(`/api/playlists?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+    setDrafts((ds) => ds.filter((d) => d.id !== id));
+    if (openId === id) setOpenId(null);
+  }
+
+  return (
+    <>
+      <NewForm styles={styles} busy={busy === "generate"} onGenerate={generate} error={error} />
+      {drafts.length > 0 && (
+        <section className="section">
+          <div className="section-head"><h2>Tes playlists préparées</h2><span className="muted">gardées sur ton PC</span></div>
+          <div className="gp-drafts">
+            {drafts.map((d) => (
+              <button key={d.id} className={`gp-draft${d.id === openId ? " on" : ""}`} onClick={() => setOpenId(d.id === openId ? null : d.id)}>
+                <span className="gp-mosaic">{d.tracks.slice(0, 4).map((t, i) => (t.image ? <img key={i} src={t.image} alt="" /> : <span key={i} />))}</span>
+                <span className="target-text">
+                  <b>{d.name}</b>
+                  <small>{plural(d.tracks.length, "titre")} · {total(d.tracks)}{d.spotify ? " · sur Spotify ✓" : ""}</small>
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {draft && (
+        <Editor key={draft.id} d={draft} busy={busy} edit={(c) => edit(draft.id, c)} action={(a) => action(draft.id, a)}
+          onDelete={() => remove(draft.id)} setJob={(job) => patchLocal(draft.id, (x) => ({ ...x, job }))}
+          onExported={async () => { const r = await api("/api/playlists"); const d = (r.drafts as D[] | undefined)?.find((x) => x.id === draft.id); if (d) replace(d); }}
+          flush={async () => { if (timer.current) { clearTimeout(timer.current); await flush(); } }} toast={setToast} />
+      )}
+      {toast && <div className="toast">{toast}</div>}
+    </>
+  );
+}
+
+/* ---------- Nouvelle playlist ---------- */
+function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: boolean; error: string | null; onGenerate: (p: Prompt) => void }) {
+  const [moment, setMoment] = useState("");
+  // Texte libre pendant la saisie (sinon « 1 » devenait 5 avant de pouvoir taper « 10 ») ; borné à la validation.
+  const [countText, setCountText] = useState("30");
+  const count = Math.min(MAX_COUNT, Math.max(5, Math.round(Number(countText) || 30)));
+  // Plusieurs styles : pastilles dans le champ (Entrée, virgule ou choix dans la liste pour ajouter).
+  const [picked, setPicked] = useState<string[]>([]);
+  const [typed, setTyped] = useState("");
+  const full = picked.length >= MAX_STYLES;
+  const addStyle = (s: string) => {
+    const v = s.trim().replace(/,+$/, "").trim();
+    if (v && !full && !picked.some((p) => p.toLowerCase() === v.toLowerCase())) setPicked((ps) => [...ps, v]);
+    setTyped("");
+  };
+  // Suggestions : styles connus contenant la saisie, et la saisie elle-même si c'est un style perso.
+  const [open, setOpen] = useState(false);
+  const q = typed.trim().toLowerCase();
+  const known = styles.filter((s) => !picked.some((p) => p.toLowerCase() === s.toLowerCase()) && (!q || s.toLowerCase().includes(q))).slice(0, 8);
+  // Le style tapé tel quel passe en dernier quand des styles connus correspondent (sinon en premier).
+  const custom = q && !styles.some((s) => s.toLowerCase() === q) ? [{ value: typed.trim(), custom: true }] : [];
+  const suggestions = [...known.map((value) => ({ value, custom: false })), ...custom];
+  const allStyles = typed.trim() && !full ? [...picked, typed.trim()] : picked; // un style tapé sans Entrée compte aussi
+  const [mix, setMix] = useState<Mix>("balanced");
+  const ok = moment.trim().length > 0 && !busy;
+  const submit = (e?: React.FormEvent) => {
+    e?.preventDefault(); setCountText(String(count));
+    if (typed.trim()) addStyle(typed);
+    if (ok) onGenerate({ moment: moment.trim(), count, mix, ...(allStyles.length ? { styles: allStyles } : {}) });
+  };
+  return (
+    <form className="card gp-form" onSubmit={submit}>
+      <div className="gp-sentence">
+        <input className="input gp-count" type="number" min={5} max={MAX_COUNT} value={countText} aria-label="Nombre de titres"
+          onChange={(e) => setCountText(e.target.value)} onBlur={() => setCountText(String(count))} />
+        <span>titres pour</span>
+        <input className="input gp-moment" value={moment} placeholder="courir, travailler, un dîner entre amis…" maxLength={60}
+          onChange={(e) => setMoment(e.target.value)} aria-label="Pour quel moment ?" />
+      </div>
+      <div className="chips">
+        {MOMENTS.map((m) => (
+          <button type="button" key={m.id} className={`chip${momentLabel(moment).toLowerCase() === m.label.toLowerCase() ? " on" : ""}`}
+            onClick={() => setMoment(m.label)}>{m.emoji} {m.label}</button>
+        ))}
+      </div>
+      <div className="gp-bar-row">
+        <div className="gp-field gp-style" onMouseDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).tagName === "SPAN") { e.preventDefault(); e.currentTarget.querySelector("input")?.focus(); } }}>
+          <span>Styles</span>
+          {picked.map((s) => (
+            <span key={s} className="gp-style-chip">{s}
+              <button type="button" className="chip-x" aria-label={`Retirer ${s}`} onClick={() => setPicked((ps) => ps.filter((p) => p !== s))}>✕</button>
+            </span>
+          ))}
+          {!full && (
+            // Pas de <datalist> : son rendu varie selon le navigateur (texte fantôme superposé à la saisie).
+            <input value={typed} placeholder={typed ? "" : picked.length ? "+ un autre" : "tous"} maxLength={40} autoComplete="off"
+              size={Math.max(8, typed.length + 1)} aria-label="Ajouter un style"
+              onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
+              onChange={(e) => { const v = e.target.value; if (v.endsWith(",")) addStyle(v); else { setTyped(v); setOpen(true); } }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && typed.trim()) { e.preventDefault(); addStyle(typed); }
+                else if (e.key === "Backspace" && !typed && picked.length) setPicked((ps) => ps.slice(0, -1));
+                else if (e.key === "Escape") setOpen(false);
+              }} />
+          )}
+          {open && !full && suggestions.length > 0 && (
+            <div className="gp-suggest" role="listbox">
+              {suggestions.map((s) => (
+                <button type="button" key={s.value} role="option" aria-selected={false} className={s.custom ? "custom" : ""}
+                  onMouseDown={(e) => { e.preventDefault(); addStyle(s.value); }}>
+                  {s.custom ? <>+ Ajouter « {s.value} »</> : s.value}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="gp-field" role="radiogroup" aria-label="Mélange">
+          <span>Mélange</span>
+          {MIXES.map((m) => <button type="button" key={m.id} role="radio" aria-checked={mix === m.id} className={mix === m.id ? "on" : ""} title={m.hint} onClick={() => setMix(m.id)}>{m.label}</button>)}
+        </div>
+        <button className="btn gp-go" disabled={!ok}>{busy ? "Préparation…" : "Générer la playlist"}</button>
+      </div>
+      <p className="gp-hint">{MIXES.find((m) => m.id === mix)?.hint} Préparée avec Deezer et tes goûts : aucun appel Spotify avant la création.</p>
+      {error && <p className="error">{error}</p>}
+    </form>
+  );
+}
+
+/* ---------- Édition d'une playlist ---------- */
+type EditorProps = {
+  d: D; busy: string | null;
+  edit: (c: { name?: string; tracks?: GTrack[]; pool?: GTrack[] }) => void;
+  action: (a: "regenerate" | "refill") => Promise<D | undefined>;
+  onDelete: () => void; setJob: (j: ExportJob | null) => void; onExported: () => void;
+  flush: () => Promise<void>; toast: (s: string) => void;
+};
+
+function Editor({ d, busy, edit, action, onDelete, setJob, onExported, flush, toast }: EditorProps) {
+  const job = d.job ?? null;
+  const exporting = job?.status === "running";
+  const locked = exporting || !!busy;
+  const tracks = d.tracks;
+  const [drag, setDrag] = useState<number | null>(null);
+  const [over, setOver] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
+  const preview = usePreview(d, edit);
+
+  const setTracks = (ts: GTrack[], pool = d.pool) => edit({ tracks: ts, pool });
+  const move = (from: number, to: number) => {
+    if (to < 0 || to >= tracks.length || from === to) return;
+    const ts = [...tracks]; const [t] = ts.splice(from, 1); ts.splice(to, 0, t); setTracks(ts);
+  };
+  const inList = useMemo(() => new Set(tracks.map(key)), [tracks]);
+  // Prochain titre de réserve qui n'est pas déjà dans la playlist
+  async function fromPool(n: number): Promise<{ picked: GTrack[]; pool: GTrack[] } | null> {
+    let pool = d.pool.filter((t) => !inList.has(key(t)));
+    if (pool.length < n) {
+      const fresh = await action("refill");
+      pool = (fresh?.pool ?? pool).filter((t) => !inList.has(key(t)));
+    }
+    if (!pool.length) { toast("Plus de titres en réserve pour ce moment : essaie « Régénérer » ou ajoute un titre à la main."); return null; }
+    return { picked: pool.slice(0, n), pool: pool.slice(n) };
+  }
+  async function replaceAt(i: number) {
+    const r = await fromPool(1);
+    if (!r) return;
+    const ts = [...tracks]; ts[i] = r.picked[0]; setTracks(ts, r.pool);
+  }
+  async function addSuggestions(n: number) {
+    const r = await fromPool(n);
+    if (r) setTracks([...tracks, ...r.picked], r.pool);
+  }
+
+  async function startExport() {
+    await flush();
+    const r = await api("/api/playlists/export", { method: "POST", json: { id: d.id } });
+    if (r.error) { toast(r.error); return; }
+    setJob(r.job);
+  }
+  // Suivi de l'avancement
+  useEffect(() => {
+    if (!exporting) return;
+    const t = setInterval(async () => {
+      const r = await api(`/api/playlists/export?id=${encodeURIComponent(d.id)}`).catch(() => null);
+      if (!r?.job) return;
+      setJob(r.job);
+      if (r.job.status !== "running") onExported();
+    }, 1500);
+    return () => clearInterval(t);
+  }, [exporting, d.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const changedSince = d.spotify && d.updatedAt > d.spotify.at;
+  const toFind = tracks.filter((t) => t.sp === undefined).length;
+
+  return (
+    <section className="section card gp-editor">
+      <div className="gp-head">
+        <input className="gp-name" value={d.name} maxLength={100} aria-label="Nom de la playlist" disabled={locked}
+          onChange={(e) => edit({ name: e.target.value })} />
+        <div className="muted gp-meta">
+          {plural(tracks.length, "titre")} · {total(tracks)} · {promptLabel(d.prompt)} · {MIXES.find((m) => m.id === d.prompt.mix)?.label}
+        </div>
+      </div>
+
+      <div className="gp-toolbar">
+        <button className="btn secondary" disabled={locked} onClick={() => action("regenerate")}
+          title="Nouvelle sélection pour le même moment ; les titres épinglés 📌 restent à leur place.">
+          {busy === "regenerate" ? "Régénération…" : `↻ Régénérer${tracks.some((t) => t.locked) ? " (garde les 📌)" : ""}`}
+        </button>
+        <button className="btn secondary" disabled={locked} onClick={() => addSuggestions(5)}>+ 5 suggestions</button>
+        <button className="btn secondary" disabled={locked} onClick={() => setAdding((a) => !a)}>{adding ? "Fermer la recherche" : "🔍 Ajouter un titre"}</button>
+        <button className="btn ghost" disabled={locked} onClick={onDelete}>Supprimer</button>
+      </div>
+
+      {adding && <AddSearch inList={inList} onAdd={(t) => setTracks([...tracks, t])} preview={preview} />}
+
+      <ol className="gp-tracks" onDragLeave={() => setOver(null)}>
+        {tracks.map((t, i) => {
+          const on = preview.isOn(t);
+          return (
+            <li key={`${t.dz}-${i}`} className={`gp-track${on ? " active" : ""}${over === i && drag !== null && drag !== i ? " over" : ""}${t.sp === null ? " missing" : ""}`}
+              draggable={!locked} onDragStart={(e) => { setDrag(i); e.dataTransfer.effectAllowed = "move"; }}
+              onDragOver={(e) => { if (drag !== null) { e.preventDefault(); setOver(i); } }}
+              onDrop={(e) => { e.preventDefault(); if (drag !== null) move(drag, i); setDrag(null); setOver(null); }}
+              onDragEnd={() => { setDrag(null); setOver(null); }}>
+              <span className="gp-grip" title="Glisser pour déplacer">⋮⋮</span>
+              <span className="gp-num">{i + 1}</span>
+              <button type="button" className="dup-play" onClick={() => preview.toggle(t, i)} aria-label={`${on && preview.playing ? "Pause" : "Écouter"} : ${t.name}`}
+                title={t.sp ? "Écouter (titre complet)" : t.preview ? "Écouter un extrait de 30 s" : "Pas d'extrait disponible"}>
+                {t.image ? <img src={t.image} alt="" /> : null}
+                <span>{on && preview.playing ? "❚❚" : "▶"}</span>
+              </button>
+              <span className="dup-entry-text">
+                <span className="dup-entry-name">{t.name}</span>
+                <span className="dup-entry-meta">
+                  <span>{t.artist}</span>
+                  {t.why && <span className="gp-why">{t.why}</span>}
+                  {t.sp === null && <span className="gp-miss" title="Ce titre n'existe pas sur Spotify : il ne sera pas dans la playlist créée.">introuvable sur Spotify</span>}
+                </span>
+              </span>
+              <span className="gp-dur">{t.ms ? mmss(t.ms) : ""}</span>
+              <span className="gp-actions">
+                <button className={`ctrl${t.locked ? " pinned" : ""}`} disabled={locked} title={t.locked ? "Désépingler" : "Épingler : gardé si tu régénères"}
+                  onClick={() => setTracks(tracks.map((x, k) => (k === i ? { ...x, locked: !x.locked || undefined } : x)))}>📌</button>
+                <button className="ctrl" disabled={locked || i === 0} title="Monter" onClick={() => move(i, i - 1)}>↑</button>
+                <button className="ctrl" disabled={locked || i === tracks.length - 1} title="Descendre" onClick={() => move(i, i + 1)}>↓</button>
+                <button className="ctrl" disabled={locked} title="Remplacer par un autre titre" onClick={() => replaceAt(i)}>⟳</button>
+                <button className="ctrl gp-x" disabled={locked} title="Retirer" onClick={() => setTracks(tracks.filter((_, k) => k !== i))}>✕</button>
+              </span>
+            </li>
+          );
+        })}
+        {!tracks.length && <li className="empty">Playlist vide : ajoute des suggestions ou régénère.</li>}
+      </ol>
+
+      <div className="gp-export">
+        <div className="gp-export-text">
+          {exporting && job ? (
+            <>
+              <b>{job.step === "search" ? `Recherche des titres sur Spotify : ${job.done}/${job.total}` : "Écriture de la playlist sur Spotify…"}</b>
+              <div className="gp-bar"><i style={{ width: `${job.total ? Math.round((job.done / job.total) * 100) : 5}%` }} /></div>
+              <small className="muted">Les titres jamais vus demandent une recherche Spotify (10 par minute au plus, pour ménager ton quota).</small>
+            </>
+          ) : job?.status === "done" && job.result ? (
+            <>
+              <b>{job.result.updated ? "Playlist mise à jour sur Spotify ✓" : "Playlist créée sur Spotify ✓"} · {plural(job.result.added, "titre")}</b>
+              {job.result.missing.length > 0 && (
+                <small className="muted">{plural(job.result.missing.length, "titre")} introuvable{job.result.missing.length > 1 ? "s" : ""} sur Spotify : {job.result.missing.map((m) => `${m.artist} — ${m.name}`).join(", ")}</small>
+              )}
+            </>
+          ) : job && (job.status === "paused" || job.status === "error") ? (
+            <>
+              <b className="gp-warn">{job.message}</b>
+              {job.done > 0 && <small className="muted">{plural(job.done, "titre")} sur {job.total} déjà retrouvé{job.done > 1 ? "s" : ""}.</small>}
+              {/reconnecte/i.test(job.message ?? "") && <a className="btn ghost" style={{ alignSelf: "flex-start" }} href="/api/auth/login">Reconnecter Spotify</a>}
+            </>
+          ) : d.spotify ? (
+            <>
+              <b>Sur Spotify depuis le {new Date(d.spotify.at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</b>
+              <small className="muted">{changedSince ? "Modifiée depuis : mets à jour pour envoyer tes retouches." : `${plural(d.spotify.count, "titre")}${d.spotify.missing ? `, ${d.spotify.missing} introuvable(s)` : ""}.`}</small>
+            </>
+          ) : (
+            <>
+              <b>Pas encore sur Spotify</b>
+              <small className="muted">{toFind ? `${plural(toFind, "titre")} à retrouver sur Spotify au moment de la création (jusqu'à ~${Math.max(1, Math.ceil(toFind / 10))} min).` : "Tous les titres sont déjà retrouvés."}</small>
+            </>
+          )}
+        </div>
+        <div className="row-actions">
+          {d.spotify && <a className="btn ghost" href={`spotify:playlist:${d.spotify.id}`}>Ouvrir dans Spotify ↗</a>}
+          <button className="btn" disabled={locked || !tracks.length} onClick={startExport}>
+            {exporting ? "En cours…" : d.spotify ? "Mettre à jour sur Spotify" : "Créer sur Spotify"}
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ---------- Ajout d'un titre à la main (recherche Deezer) ---------- */
+function AddSearch({ inList, onAdd, preview }: { inList: Set<string>; onAdd: (t: GTrack) => void; preview: Preview }) {
+  const [q, setQ] = useState("");
+  const [res, setRes] = useState<GTrack[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (q.trim().length < 2) { setRes(null); return; }
+    const t = setTimeout(async () => {
+      setLoading(true);
+      const d = await api(`/api/playlists/search?q=${encodeURIComponent(q.trim())}`).catch(() => ({ tracks: [] }));
+      setRes(d.tracks ?? []); setLoading(false);
+    }, 350);
+    return () => clearTimeout(t);
+  }, [q]);
+  return (
+    <div className="gp-add">
+      <input className="input" autoFocus value={q} placeholder="Artiste, titre…" onChange={(e) => setQ(e.target.value)} />
+      {loading && <p className="muted">Recherche…</p>}
+      {res && !loading && !res.length && <p className="muted">Aucun résultat.</p>}
+      {res?.map((t) => {
+        const have = inList.has(key(t));
+        return (
+          <div key={t.dz} className={`gp-track${preview.isOn(t) ? " active" : ""}`}>
+            <button type="button" className="dup-play" onClick={() => preview.toggle(t)} aria-label={`Écouter : ${t.name}`}>
+              {t.image ? <img src={t.image} alt="" /> : null}<span>{preview.isOn(t) && preview.playing ? "❚❚" : "▶"}</span>
+            </button>
+            <span className="dup-entry-text">
+              <span className="dup-entry-name">{t.name}</span>
+              <span className="dup-entry-meta"><span>{t.artist}</span>{t.album && <span>{t.album}</span>}</span>
+            </span>
+            <span className="gp-dur">{t.ms ? mmss(t.ms) : ""}</span>
+            <button className="btn ghost" disabled={have} onClick={() => onAdd(t)}>{have ? "Déjà dedans" : "+ Ajouter"}</button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ---------- Écoute (lecteur du site, en bas de page) ----------
+ * Titre déjà retrouvé sur Spotify → titre complet. Sinon → extrait Deezer de 30 s (aucun appel Spotify) ;
+ * un lien d'extrait expiré est redemandé à Deezer par le lecteur. */
+type Preview = { playing: boolean; isOn: (t: GTrack) => boolean; toggle: (t: GTrack, index?: number) => void };
+const playerId = (t: GTrack) => t.sp ?? `dz:${t.dz}`;
+const asPreview = (t: GTrack, preview: string | null) => ({ id: `dz:${t.dz}`, dz: t.dz, name: t.name, artist: t.artist, album: t.album,
+  url: `https://www.deezer.com/track/${t.dz}`, image: t.image, preview });
+function usePreview(d: D, edit: EditorProps["edit"]): Preview {
+  const player = usePlayer();
+  const tracksRef = useRef(d.tracks); tracksRef.current = d.tracks;
+  return {
+    playing: player.playing,
+    isOn: (t) => player.current?.id === playerId(t),
+    toggle: async (t, index) => {
+      if (t.sp) { player.play(asSpotify(t), tracksRef.current.filter((x) => x.sp).map(asSpotify)); return; }
+      let preview = t.preview;
+      if (!preview) { // pas d'extrait enregistré : on en redemande un à Deezer
+        const r = await api(`/api/playlists/search?dz=${t.dz}`).catch(() => null);
+        preview = r?.track?.preview ?? null;
+        if (preview && index !== undefined) edit({ tracks: tracksRef.current.map((x) => (x.dz === t.dz ? { ...x, preview } : x)) });
+      }
+      player.playPreview(asPreview(t, preview));
+    },
+  };
+}
