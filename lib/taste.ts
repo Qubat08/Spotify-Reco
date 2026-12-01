@@ -15,7 +15,8 @@ export type Track = {
 };
 
 export type TasteArtist = { name: string; url: string; image: string | null };
-export type TasteTrack = { id: string; name: string; artist: string; album: string; url: string; image: string | null };
+export type TasteTrack = { id: string; name: string; artist: string; album: string; url: string; image: string | null;
+  preview?: string | null }; // preview : extrait Deezer de 30 s (cartes Découvrir)
 
 export type Taste = {
   topArtists: TasteArtist[];

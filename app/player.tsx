@@ -4,6 +4,7 @@
 //   Le site devient un « appareil » Spotify Connect nommé « Spotify Reco ».
 // - Secours : si le SDK n'est pas disponible (compte gratuit, navigateur incompatible…),
 //   lecteur officiel intégré (iframe) qui ne joue que des extraits de 30 s.
+// - Extraits Deezer (cartes Découvrir) : simple balise audio, aucun appel Spotify.
 //
 // Important : le lecteur SDK est un objet UNIQUE pour tout l'onglet (variable de module).
 // React peut monter les composants deux fois (mode strict en développement, changement de page) :
@@ -110,8 +111,9 @@ const fmtTime = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); 
 
 /* ---------- Contexte partagé ---------- */
 type Mode = "loading" | "sdk" | "embed";
-type Ctx = { current: TasteTrack | null; playing: boolean; play: (t: TasteTrack, list: TasteTrack[]) => void };
-const PlayerContext = createContext<Ctx>({ current: null, playing: false, play: () => {} });
+type Ctx = { current: TasteTrack | null; playing: boolean; preview: boolean;
+  play: (t: TasteTrack, list: TasteTrack[]) => void; playPreview: (t: TasteTrack) => void; pause: () => void };
+const PlayerContext = createContext<Ctx>({ current: null, playing: false, preview: false, play: () => {}, playPreview: () => {}, pause: () => {} });
 export const usePlayer = () => useContext(PlayerContext);
 
 const NOTICES: Record<string, { text: string; reconnect?: boolean }> = {
@@ -142,6 +144,14 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
   const embedHolder = useRef<HTMLDivElement>(null);
   const currentRef = useRef<TasteTrack | null>(null);
   currentRef.current = current;
+  // Extrait Deezer en cours (au lieu du lecteur Spotify)
+  const [preview, setPreview] = useState(false);
+  const previewRef = useRef(false);
+  previewRef.current = preview;
+  const playingRef = useRef(false);
+  playingRef.current = playing;
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const retried = useRef<string | null>(null); // lien d'extrait expiré : un seul nouvel essai par titre
 
   const switchMode = (m: Mode) => { modeRef.current = m; setMode(m); };
 
@@ -173,12 +183,13 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
   useEffect(() => {
     if (!enabled) return;
     setVolume(savedVolume());
-    embed.onPlaying = setPlaying;
+    embed.onPlaying = (p: boolean) => { if (!previewRef.current) setPlaying(p); };
     const onEvent = (e: SdkEvent) => {
       if (e.type === "ready") {
         if (modeRef.current !== "embed") switchMode("sdk");
         if (pending.current && modeRef.current === "sdk") { const p = pending.current; pending.current = null; playOnSdk(p); }
       } else if (e.type === "state") {
+        if (previewRef.current) return; // un extrait Deezer joue : l'état du lecteur Spotify ne compte pas
         setPlaying(!e.state.paused);
         setPos({ position: e.state.position, duration: e.state.duration, at: Date.now() });
       } else if (e.type === "error") {
@@ -196,13 +207,16 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
 
   // Fait avancer la barre de progression pendant la lecture.
   useEffect(() => {
-    if (!playing || mode !== "sdk") return;
+    if (!playing || (mode !== "sdk" && !preview)) return;
     const id = setInterval(() => tick((n) => n + 1), 500);
     return () => clearInterval(id);
-  }, [playing, mode]);
+  }, [playing, mode, preview]);
 
   const togglePlay = useCallback(() => {
-    if (modeRef.current === "sdk") {
+    if (previewRef.current) {
+      const a = audioRef.current;
+      if (a) { if (a.paused) a.play().catch(() => {}); else a.pause(); }
+    } else if (modeRef.current === "sdk") {
       sdk.player?.activateElement();
       sdk.player?.togglePlay();
       setPlaying((p) => !p); // retour visuel immédiat, corrigé par l'événement suivant
@@ -212,7 +226,8 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
 
   const play = useCallback((t: TasteTrack, list: TasteTrack[]) => {
     queue.current = list;
-    if (currentRef.current?.id === t.id) { togglePlay(); return; } // re-clic sur le titre en cours = pause / lecture
+    if (currentRef.current?.id === t.id && !previewRef.current) { togglePlay(); return; } // re-clic sur le titre en cours = pause / lecture
+    if (previewRef.current) { audioRef.current?.pause(); previewRef.current = false; setPreview(false); setPlaying(false); }
     setCurrent(t);
     setNotice((n) => (n?.reconnect ? n : null));
     setPos({ position: 0, duration: 0, at: Date.now() });
@@ -228,6 +243,47 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
     }
   }, [playOnSdk, togglePlay]);
 
+  // Extrait Deezer de 30 s : coupe le lecteur Spotify s'il joue, puis lit l'extrait dans une balise audio.
+  const playPreview = useCallback((t: TasteTrack) => {
+    if (!t.preview) return;
+    if (previewRef.current && currentRef.current?.id === t.id) { togglePlay(); return; }
+    if (!previewRef.current && playingRef.current) {
+      if (modeRef.current === "sdk") sdk.player?.pause();
+      else if (modeRef.current === "embed") embed.ctrl?.togglePlay();
+    }
+    let a = audioRef.current;
+    if (!a) {
+      a = audioRef.current = new Audio();
+      const el = a;
+      const sync = () => setPos({ position: el.currentTime * 1000, duration: (Number.isFinite(el.duration) ? el.duration : 30) * 1000, at: Date.now() });
+      el.addEventListener("timeupdate", sync);
+      el.addEventListener("loadedmetadata", sync);
+      el.addEventListener("play", () => { if (previewRef.current) setPlaying(true); });
+      el.addEventListener("pause", () => { if (previewRef.current) setPlaying(false); });
+      el.addEventListener("ended", () => { if (previewRef.current) setPlaying(false); });
+      el.addEventListener("error", async () => {
+        // Lien Deezer expiré (~15 min) : on en demande un neuf, une seule fois par titre.
+        const cur = currentRef.current as (TasteTrack & { dz?: number }) | null;
+        if (!previewRef.current || !el.getAttribute("src")) return;
+        if (!cur?.dz || retried.current === cur.id) { setNotice({ text: "Extrait indisponible pour ce titre." }); return; }
+        retried.current = cur.id;
+        const d = await fetch(`/api/reco/preview?dz=${cur.dz}`).then((r) => r.json()).catch(() => null);
+        if (d?.preview && currentRef.current?.id === cur.id) { el.src = d.preview; el.play().catch(() => {}); }
+        else setNotice({ text: "Extrait indisponible pour ce titre." });
+      });
+    }
+    a.volume = muted ? 0 : volume;
+    previewRef.current = true; setPreview(true);
+    setCurrent(t);
+    queue.current = [t];
+    setNotice((n) => (n?.reconnect ? n : null));
+    setPos({ position: 0, duration: 30000, at: Date.now() });
+    a.src = t.preview;
+    a.play().catch((e) => { if ((e as Error).name === "NotAllowedError") setNotice({ text: "Le navigateur a bloqué la lecture : clique sur ▶ dans la barre du bas." }); });
+  }, [togglePlay, volume, muted]);
+
+  const pause = useCallback(() => { if (playingRef.current) togglePlay(); }, [togglePlay]);
+
   const step = (dir: 1 | -1) => {
     const list = queue.current;
     const i = list.findIndex((x) => x.id === current?.id);
@@ -240,25 +296,28 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
 
   const commitSeek = (ms: number) => {
     setScrub(null);
-    sdk.player?.seek(ms);
+    if (previewRef.current) { if (audioRef.current) audioRef.current.currentTime = ms / 1000; }
+    else sdk.player?.seek(ms);
     setPos((p) => ({ ...p, position: ms, at: Date.now() }));
   };
 
   const changeVolume = (v: number) => {
     setVolume(v); setMuted(false);
     sdk.player?.setVolume(v);
+    if (audioRef.current) audioRef.current.volume = v;
     storeVolume(v);
   };
   const toggleMute = () => {
     const m = !muted;
     setMuted(m);
     sdk.player?.setVolume(m ? 0 : volume || 0.5);
+    if (audioRef.current) audioRef.current.volume = m ? 0 : volume || 0.5;
     if (!m && volume === 0) { setVolume(0.5); storeVolume(0.5); }
   };
   const shownVol = muted ? 0 : volume;
 
   return (
-    <PlayerContext.Provider value={{ current, playing, play }}>
+    <PlayerContext.Provider value={{ current, playing, preview, play, playPreview, pause }}>
       {children}
       {enabled && (
         <div className={`player-bar ${current || notice ? "open" : ""}`} onPointerUp={releaseFocus}>
@@ -269,20 +328,20 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
               <button className="btn ghost" onClick={() => setNotice(null)} aria-label="Fermer">✕</button>
             </div>
           )}
-          {mode !== "embed" && current && (
+          {(mode !== "embed" || preview) && current && (
             <div className="player-inner sdk">
               <div className="np">
                 {current.image ? <img className="cover" src={current.image} alt="" /> : <span className="cover" />}
                 <div className="track-text">
                   <div className="track-name">{current.name}</div>
-                  <div className="track-artist">{current.artist}</div>
+                  <div className="track-artist">{current.artist}{preview && <span className="preview-tag" title="Extrait Deezer de 30 secondes">extrait 30 s</span>}</div>
                 </div>
               </div>
               <div className="controls">
                 <div className="buttons">
                   <button className="ctrl" onClick={() => step(-1)} disabled={idx <= 0} aria-label="Précédent">⏮</button>
-                  <button className="ctrl main" onClick={togglePlay} disabled={mode !== "sdk"} aria-label={playing ? "Pause" : "Lecture"}>
-                    {mode === "loading" ? "…" : playing ? "❚❚" : "▶"}
+                  <button className="ctrl main" onClick={togglePlay} disabled={mode !== "sdk" && !preview} aria-label={playing ? "Pause" : "Lecture"}>
+                    {mode === "loading" && !preview ? "…" : playing ? "❚❚" : "▶"}
                   </button>
                   <button className="ctrl" onClick={() => step(1)} disabled={idx < 0 || idx >= queue.current.length - 1} aria-label="Suivant">⏭</button>
                 </div>
@@ -304,11 +363,11 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
                 <input className="slider volume" type="range" min={0} max={1} step={0.01} value={shownVol} aria-label="Volume"
                   style={{ "--pct": `${shownVol * 100}%` } as React.CSSProperties}
                   onChange={(e) => changeVolume(Number(e.target.value))} />
-                <a className="track-open" style={{ opacity: 1 }} href={appUri(current.url)} title="Ouvrir dans l'application Spotify">↗</a>
+                {!current.id.startsWith("dz:") && <a className="track-open" style={{ opacity: 1 }} href={appUri(current.url)} title="Ouvrir dans l'application Spotify">↗</a>}
               </div>
             </div>
           )}
-          <div className="player-inner embed" ref={embedHolder} style={{ display: mode === "embed" ? "block" : "none" }} />
+          <div className="player-inner embed" ref={embedHolder} style={{ display: mode === "embed" && !preview ? "block" : "none" }} />
         </div>
       )}
     </PlayerContext.Provider>

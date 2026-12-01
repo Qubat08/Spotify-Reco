@@ -38,9 +38,9 @@ async function takeBudget() {
   }
 }
 
-async function call<T>(path: string): Promise<T | null> {
+async function call<T>(path: string, fresh = false): Promise<T | null> {
   const hit = st.cache.get(path);
-  if (hit && Date.now() - hit.at < hit.ttl) { st.stats.cacheHits++; return hit.data as T; }
+  if (!fresh && hit && Date.now() - hit.at < hit.ttl) { st.stats.cacheHits++; return hit.data as T; }
   while (st.inFlight >= 6) await new Promise<void>((r) => st.waiters.push(r));
   st.inFlight++;
   try {
@@ -80,10 +80,21 @@ async function call<T>(path: string): Promise<T | null> {
 }
 
 type DzArtist = { id: number; name: string };
-type DzTrack = { title: string; title_short?: string; artist: DzArtist; album?: { id: number } };
+type DzTrack = { id: number; title: string; title_short?: string; artist: DzArtist; preview?: string; link?: string;
+  album?: { id: number; title?: string; cover_medium?: string } };
+// Infos Deezer gardées avec chaque candidat : de quoi afficher la carte et jouer l'extrait de 30 s sans Spotify.
+export type DzInfo = { id: number; preview: string | null; image: string | null; album: string; link: string };
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const title = (t: DzTrack) => t.title_short || t.title;
-const asTrack = (t: DzTrack) => ({ name: title(t), artist: t.artist.name });
+const info = (t: DzTrack): DzInfo => ({ id: t.id, preview: t.preview || null, image: t.album?.cover_medium ?? null,
+  album: t.album?.title ?? "", link: t.link ?? `https://www.deezer.com/track/${t.id}` });
+const asTrack = (t: DzTrack) => ({ name: title(t), artist: t.artist.name, dz: t.id ? info(t) : undefined });
+
+// Lien d'extrait à jour : ceux de Deezer expirent au bout d'environ 15 min (jamais servi depuis le cache).
+export async function freshTrack(id: number): Promise<DzInfo | null> {
+  const t = await call<DzTrack>(`track/${id}`, true);
+  return t?.id ? info(t) : null;
+}
 const q = encodeURIComponent;
 
 async function artistId(name: string): Promise<number | null> {
