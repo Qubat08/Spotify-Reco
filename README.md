@@ -46,7 +46,7 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 | 💚 **J'aime / j'aime pas** | Une carte à la fois sur la page Découvrir. Chaque réponse affine les propositions suivantes, avec la raison affichée (« Parce que tu aimes… »). |
 | 🎨 **Découverte par style** | Pastilles (Indie, Jazz, Électro…) ou n'importe quel style tapé à la main (shoegaze, city pop…). |
 | 🎵 **Enrichis ma playlist** | Choisis une de tes playlists Spotify (ex. musiques de film) : Découvrir ne propose que des titres dans son esprit, absents de la playlist, à y ajouter d'un clic. La playlist est lue une fois puis gardée en cache (relue seulement si elle change). |
-| ▶️ **Lecteur intégré** | Titres complets via le Web Playback SDK (Spotify Premium), avec pause, avance et volume. |
+| ▶️ **Lecteur intégré** | Chaque carte Découvrir joue l'extrait Deezer de 30 s ; « 🎧 Écouter en entier » lance le titre complet via le Web Playback SDK (Spotify Premium). Lecture automatique des cartes désactivable. |
 | 📂 **Playlists** | Ajout d'un titre ou de tous tes coups de cœur à une playlist existante, à une nouvelle, ou à tes Titres likés. |
 | 🎛️ **Playlist sur mesure** | Page Playlists : « 30 titres pour courir / travailler / dîner… » (moments prêts ou texte libre, style facultatif, mélange mes artistes / équilibré / découvertes). La playlist est préparée avec Deezer et tes goûts, gardée sur ton PC et retouchable (retirer, glisser-déposer, remplacer, épingler puis régénérer, ajouter un titre). Elle n'est créée (ou mise à jour) sur Spotify que sur ton clic. |
 | 🧹 **Chasse aux doublons** | Page Doublons : repère le même morceau en double dans une playlist ou dans tes titres likés, même sous une autre fiche Spotify (remaster, version single / album, compilation). Les autres versions (live, remix…) sont signalées sans être cochées. Retrait après confirmation, à partir des copies en cache (très peu d'appels Spotify). |
@@ -92,7 +92,10 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
  Filtre : déjà likés, déjà en playlist, styles bannis, artistes rejetés
         │
         ▼
- Recherche Spotify de la carte à afficher ──▶ lecture + j'aime / j'aime pas
+ Carte avec l'extrait Deezer de 30 s ──▶ j'aime / j'aime pas
+        │
+        ▼
+ Recherche Spotify seulement à la demande (« Écouter en entier », « J'aime », ajout)
 ```
 
 Les recommandations viennent de l'API publique Deezer (gratuite, sans clé), car Spotify a fermé ses API de recommandation aux nouvelles applis
@@ -171,12 +174,12 @@ Pour repartir de zéro, supprime le contenu de `data/`.
 
 Une appli Spotify en mode développement a un quota d'appels faible. Le site est conçu pour l'économiser :
 
-- **Recherche à la demande** : seule la carte affichée (plus une d'avance) est cherchée sur Spotify. Le filtrage se fait avant.
+- **Recherche à la demande** : une carte Découvrir ne coûte aucune recherche Spotify (extrait Deezer). Le titre n'est cherché qu'au clic sur « Écouter en entier », « J'aime » ou à l'ajout à une playlist. Un titre introuvable est écarté et n'est plus jamais reproposé.
 - **Caches sur disque** : tops et profil 24 h, playlists 1 h, likes synchronisés par petits morceaux.
 - **Garde-fou** : 3 appels en parallèle au plus, 20 appels par 30 s et 10 recherches par minute.
 - **Pause automatique** : si Spotify répond « trop de requêtes » (429), seul le type d'appel concerné est mis en pause. Le reste du site continue.
 
-En moyenne, une carte Découvrir coûte 2 à 3 appels. Le détail est visible sur **http://127.0.0.1:3000/api/spotify-stats**.
+Une carte passée ou rejetée ne coûte aucun appel Spotify ; un « J'aime » en coûte un ou deux. Le détail est visible sur **http://127.0.0.1:3000/api/spotify-stats**.
 
 Une playlist sur mesure ne coûte rien tant qu'elle reste dans le site. À la création sur Spotify : une recherche par titre jamais vu (par ISRC, au rythme de 10 par minute), puis 2 ou 3 appels pour créer et remplir la playlist.
 
@@ -248,9 +251,10 @@ Le rôle humain a été de décrire les besoins, de créer les applis Spotify et
 - [x] Boucle j'aime / j'aime pas, lecteur intégré, playlists
 - [x] Recommandations par style
 - [x] Image Docker
+- [x] Lecture automatique désactivable
+- [x] Écarter les titres introuvables sur Spotify
+- [x] Extrait Deezer par défaut, titre complet à la demande
 - [x] Playlists sur mesure (courir, travailler, dîner…)
-- [ ] Lecture automatique désactivable
-- [ ] Écarter plus tôt les titres introuvables sur Spotify
 
 ---
 

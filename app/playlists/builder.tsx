@@ -374,67 +374,28 @@ function AddSearch({ inList, onAdd, preview }: { inList: Set<string>; onAdd: (t:
   );
 }
 
-/* ---------- Écoute ----------
- * Titre déjà retrouvé sur Spotify → lecteur du site (titre complet).
- * Sinon → extrait Deezer de 30 s dans le navigateur, puis le suivant de la liste. */
+/* ---------- Écoute (lecteur du site, en bas de page) ----------
+ * Titre déjà retrouvé sur Spotify → titre complet. Sinon → extrait Deezer de 30 s (aucun appel Spotify) ;
+ * un lien d'extrait expiré est redemandé à Deezer par le lecteur. */
 type Preview = { playing: boolean; isOn: (t: GTrack) => boolean; toggle: (t: GTrack, index?: number) => void };
+const playerId = (t: GTrack) => t.sp ?? `dz:${t.dz}`;
+const asPreview = (t: GTrack, preview: string | null) => ({ id: `dz:${t.dz}`, dz: t.dz, name: t.name, artist: t.artist, album: t.album,
+  url: `https://www.deezer.com/track/${t.dz}`, image: t.image, preview });
 function usePreview(d: D, edit: EditorProps["edit"]): Preview {
   const player = usePlayer();
-  const audio = useRef<HTMLAudioElement | null>(null);
-  const [cur, setCur] = useState<{ dz: number; index?: number } | null>(null);
-  const [playing, setPlaying] = useState(false);
   const tracksRef = useRef(d.tracks); tracksRef.current = d.tracks;
-  const retried = useRef(new Set<number>());
-
-  useEffect(() => () => { audio.current?.pause(); }, []);
-  const stopDeezer = () => { audio.current?.pause(); setPlaying(false); };
-
-  const playDeezer = useCallback(async (t: GTrack, index?: number) => {
-    if (player.playing && player.current) player.play(player.current, [player.current]); // met le lecteur Spotify en pause
-    if (!audio.current) {
-      const a = new Audio();
-      a.addEventListener("play", () => setPlaying(true));
-      a.addEventListener("pause", () => setPlaying(false));
-      audio.current = a;
-    }
-    const a = audio.current;
-    setCur({ dz: t.dz, index });
-    let url = t.preview;
-    const fresh = async () => { // lien expiré (ou absent) : on en redemande un à Deezer
-      if (retried.current.has(t.dz)) return null;
-      retried.current.add(t.dz);
-      const r = await api(`/api/playlists/search?dz=${t.dz}`).catch(() => null);
-      const p: string | null = r?.track?.preview ?? null;
-      if (p && index !== undefined) edit({ tracks: tracksRef.current.map((x) => (x.dz === t.dz ? { ...x, preview: p } : x)) });
-      return p;
-    };
-    if (!url) url = await fresh();
-    if (!url) { setPlaying(false); return; }
-    a.onended = () => { // enchaîne sur le titre suivant de la playlist
-      if (index === undefined) return;
-      const next = tracksRef.current[index + 1];
-      if (next) void playDeezer(next, index + 1);
-    };
-    a.onerror = async () => { const p = await fresh(); if (p) { a.src = p; a.play().catch(() => {}); } else setPlaying(false); };
-    a.src = url;
-    a.play().catch(() => {});
-  }, [player, edit]);
-
-  const curTrack = cur ? d.tracks.find((t) => t.dz === cur.dz) : null;
   return {
-    playing: playing || (player.playing && !!curTrack?.sp && player.current?.id === curTrack.sp),
-    isOn: (t) => cur?.dz === t.dz,
-    toggle: (t, index) => {
-      if (t.sp) { // titre complet dans le lecteur du site
-        stopDeezer(); setCur({ dz: t.dz, index });
-        player.play(asSpotify(t), tracksRef.current.filter((x) => x.sp).map(asSpotify));
-        return;
+    playing: player.playing,
+    isOn: (t) => player.current?.id === playerId(t),
+    toggle: async (t, index) => {
+      if (t.sp) { player.play(asSpotify(t), tracksRef.current.filter((x) => x.sp).map(asSpotify)); return; }
+      let preview = t.preview;
+      if (!preview) { // pas d'extrait enregistré : on en redemande un à Deezer
+        const r = await api(`/api/playlists/search?dz=${t.dz}`).catch(() => null);
+        preview = r?.track?.preview ?? null;
+        if (preview && index !== undefined) edit({ tracks: tracksRef.current.map((x) => (x.dz === t.dz ? { ...x, preview } : x)) });
       }
-      if (cur?.dz === t.dz && audio.current?.src) {
-        if (audio.current.paused) audio.current.play().catch(() => {}); else audio.current.pause();
-        return;
-      }
-      void playDeezer(t, index);
+      player.playPreview(asPreview(t, preview));
     },
   };
 }

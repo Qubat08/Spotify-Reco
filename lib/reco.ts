@@ -1,12 +1,13 @@
 // Moteur de découvertes : part de tes goûts (Spotify + questions + j'aime/j'aime pas),
-// demande à Deezer des titres proches, filtre, puis retrouve chaque titre sur Spotify.
+// demande à Deezer des titres proches et filtre. Les cartes sont servies depuis Deezer (extrait de 30 s) :
+// on ne cherche le titre sur Spotify qu'à la demande (« Écouter en entier », « J'aime », ajout à une playlist).
 import { spotifyGet, RateLimitError } from "./spotify";
 import { cachedSearch, storeSearch, countSearch } from "./searchCache";
 import { readTaste, fmt, type Taste, type TasteTrack, type Track } from "./taste";
 import { readProfile } from "./profile";
 import { readFeedback, updateFeedback, liked, norm, trackKey } from "./feedback";
 import { readLibrary, type Library } from "./library";
-import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar, recoSource } from "./deezer";
+import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar, recoSource, freshTrack, type DzInfo } from "./deezer";
 import { debug, warn } from "./log";
 import { readPlaylistSeed, type PlaylistSeed } from "./playlistSeed";
 
@@ -14,7 +15,11 @@ import { readPlaylistSeed, type PlaylistSeed } from "./playlistSeed";
 export const PLAYLIST_PREFIX = "playlist:";
 export const playlistOf = (style?: string) => (style?.startsWith(PLAYLIST_PREFIX) ? style.slice(PLAYLIST_PREFIX.length) : null);
 
-export type Reco = TasteTrack & { why: string };
+// id = id Spotify quand le titre a été retrouvé sur Spotify (spotify: true), sinon « dz:<id Deezer> ».
+export type Reco = TasteTrack & { why: string; spotify?: boolean; dz?: number };
+export const DZ_PREFIX = "dz:";
+const spotifySearchUrl = (artist: string, name: string) => `https://open.spotify.com/search/${encodeURIComponent(`${firstArtistOf(artist)} ${name}`)}`;
+function firstArtistOf(a: string) { return a.split(",")[0].trim(); }
 
 // Pastilles de style (questions de départ) → styles (genres / playlists Deezer).
 export const STYLE_TAGS: Record<string, string[]> = {
@@ -26,7 +31,7 @@ export const STYLE_TAGS: Record<string, string[]> = {
 };
 
 type Kind = "track" | "artist" | "style" | "near" | "gem";
-type Candidate = { name: string; artist: string; score: number; why: string; sameArtistOk: boolean; kind?: Kind };
+type Candidate = { name: string; artist: string; score: number; why: string; sameArtistOk: boolean; kind?: Kind; dz?: DzInfo };
 
 const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const firstArtist = (a: string) => a.split(",")[0].trim();
@@ -39,11 +44,11 @@ export function styleTags(style: string): string[] {
 const pick = <T,>(a: T[], n: number) => shuffle(a).slice(0, n);
 const rand = (min: number, max: number) => min + Math.floor(Math.random() * (max - min + 1));
 
-export async function resolveOnSpotify(c: Candidate, token: string): Promise<Reco | null> {
+export async function resolveOnSpotify(c: { name: string; artist: string; why: string }, token: string): Promise<Reco | null> {
   // Déjà cherché ? (résultat gardé sur disque, y compris « introuvable ») : aucun appel Spotify.
   const known = cachedSearch(c.artist, c.name);
   countSearch(known !== undefined);
-  if (known !== undefined) return known ? { ...known, why: c.why } : null;
+  if (known !== undefined) return known ? { ...known, why: c.why, spotify: true } : null;
   const q = `track:${c.name} artist:${c.artist}`;
   try {
     const r = await spotifyGet<{ tracks: { items: Track[] } }>(`/search?type=track&limit=5&q=${encodeURIComponent(q)}`, token);
@@ -54,7 +59,7 @@ export async function resolveOnSpotify(c: Candidate, token: string): Promise<Rec
     const track = hit ? fmt(hit) : null;
     storeSearch(c.artist, c.name, track);
     debug("reco", `recherche Spotify « ${c.artist} — ${c.name} » → ${track ? `trouvé (${track.id})` : `introuvable (${r.tracks.items.length} résultat(s) sans le bon artiste)`}`);
-    return track ? { ...track, why: c.why } : null;
+    return track ? { ...track, why: c.why, spotify: true } : null;
   } catch (e) {
     if (e instanceof RateLimitError) throw e; // recherche en pause : la file se rabat sur les titres déjà connus
     warn("reco", `recherche Spotify « ${c.artist} — ${c.name} » en échec :`, e instanceof Error ? e.message : e);
@@ -62,8 +67,6 @@ export async function resolveOnSpotify(c: Candidate, token: string): Promise<Rec
   }
 }
 
-// Titre déjà cherché auparavant (résultat gardé sur disque) : le proposer ne coûte aucun appel Spotify.
-const isCached = (c: Candidate) => cachedSearch(c.artist, c.name) !== undefined;
 
 async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
   const out: R[] = []; let i = 0;
@@ -91,7 +94,7 @@ function playlistJobs(seed: PlaylistSeed, adventure: number): Promise<Candidate[
 
   for (const a of seeds.slice(0, 3)) {
     jobs.push(similarTracks(a, "", 30).then((list) => list.map((x) => ({
-      name: x.name, artist: x.artist, sameArtistOk: true, kind: "track" as const,
+      name: x.name, artist: x.artist, dz: x.dz, sameArtistOk: true, kind: "track" as const,
       score: 0.9 + (x.match ?? 0) * 0.4 + Math.random() * 0.3,
       why: `${label} · dans l'esprit de ${a}`,
     }))));
@@ -103,7 +106,7 @@ function playlistJobs(seed: PlaylistSeed, adventure: number): Promise<Candidate[
       const zone = adventure <= 2 ? sims.slice(0, 8) : adventure >= 4 ? sims.slice(5, 20) : sims.slice(0, 14);
       const tops = await Promise.all(pick(zone, 3).map((p) => artistTopTracks(p.name, 6).then((ts) => ({ p, ts }))));
       return tops.flatMap(({ p, ts }) => pick(ts, 2).map((t) => ({
-        name: t.name, artist: t.artist, sameArtistOk: true, kind: "near" as const,
+        name: t.name, artist: t.artist, dz: t.dz, sameArtistOk: true, kind: "near" as const,
         score: 0.8 + p.match * 0.3 + Math.random() * 0.3,
         why: `${label} · proche de ${a}`,
       })));
@@ -114,7 +117,7 @@ function playlistJobs(seed: PlaylistSeed, adventure: number): Promise<Candidate[
     jobs.push((async () => {
       const tops = await Promise.all(pick(pool, 3).map((a) => artistTopTracks(a, 10).then((ts) => ({ a, ts }))));
       return tops.flatMap(({ a, ts }) => pick(ts, 2).map((t) => ({
-        name: t.name, artist: t.artist, sameArtistOk: true, kind: "artist" as const,
+        name: t.name, artist: t.artist, dz: t.dz, sameArtistOk: true, kind: "artist" as const,
         score: 0.6 + Math.random() * 0.3,
         why: `${label} · un autre titre de ${a}`,
       })));
@@ -144,7 +147,7 @@ function styleJobs(style: string, adventure: number, likes: ReturnType<typeof li
     const inStyle = withTags.filter(({ t }) => matches(t)).slice(0, 5);
     const tops = await Promise.all(inStyle.map(({ c }) => artistTopTracks(c.name, 8).then((ts) => ({ c, ts }))));
     return tops.flatMap(({ c, ts }) => pick(adventure >= 4 ? ts.slice(2) : ts, 2).map((t) => ({
-      name: t.name, artist: t.artist, sameArtistOk: false, kind: "near" as const,
+      name: t.name, artist: t.artist, dz: t.dz, sameArtistOk: false, kind: "near" as const,
       score: 1 + c.match * 0.5 + Math.random() * 0.3,
       why: `${label} · proche de ${c.seed}`,
     })));
@@ -153,7 +156,7 @@ function styleJobs(style: string, adventure: number, likes: ReturnType<typeof li
   // 2. Titres aimés dans ce style → titres similaires.
   for (const l of pick(likedHere, 2)) {
     jobs.push(similarTracks(firstArtist(l.artist), l.name, 30).then((list) => list.map((x) => ({
-      name: x.name, artist: x.artist, sameArtistOk: adventure <= 2, kind: "track" as const,
+      name: x.name, artist: x.artist, dz: x.dz, sameArtistOk: adventure <= 2, kind: "track" as const,
       score: 0.8 + (x.match ?? 0) * 0.5 + Math.random() * 0.3,
       why: `${label} · parce que tu as aimé « ${l.name} »`,
     }))));
@@ -164,7 +167,7 @@ function styleJobs(style: string, adventure: number, likes: ReturnType<typeof li
     const sim = adventure >= 3 ? pick((await tagSimilar(tag)).slice(0, 6), 1) : [];
     const lists = await Promise.all([...new Set([tag, ...tags.slice(1, 2), ...sim])].map(async (tg) => ({ tg, ts: await tagTopTracks(tg, 50, page()) })));
     return lists.flatMap(({ tg, ts }) => pick(ts, tags.includes(tg) ? 10 : 4).map((t) => ({
-      name: t.name, artist: t.artist, sameArtistOk: adventure <= 2, kind: "style" as const,
+      name: t.name, artist: t.artist, dz: t.dz, sameArtistOk: adventure <= 2, kind: "style" as const,
       score: 0.6 + Math.random() * 0.4,
       why: tags.includes(tg) ? label : `${label} · tendance ${tg}`,
     })));
@@ -175,7 +178,7 @@ function styleJobs(style: string, adventure: number, likes: ReturnType<typeof li
     const artists = await tagTopArtists(tag, 50, adventure <= 2 ? 1 : rand(2, adventure >= 4 ? 6 : 3));
     const tops = await Promise.all(pick(artists, 4).map((a) => artistTopTracks(a, 5)));
     return tops.flatMap((ts) => pick(ts, 1).map((t) => ({
-      name: t.name, artist: t.artist, sameArtistOk: false, kind: "gem" as const,
+      name: t.name, artist: t.artist, dz: t.dz, sameArtistOk: false, kind: "gem" as const,
       score: 0.6 + Math.random() * 0.4,
       why: adventure >= 3 ? `${label} · pépite peu connue` : label,
     })));
@@ -234,7 +237,7 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
     ...trackSeeds.map((t) => [t, 1, "aimes"] as const),
   ]) {
     jobs.push(similarTracks(firstArtist(t.artist), t.name, 40).then((list) => list.map((s) => ({
-      name: s.name, artist: s.artist, sameArtistOk: adventure <= 2, kind: "track" as const,
+      name: s.name, artist: s.artist, dz: s.dz, sameArtistOk: adventure <= 2, kind: "track" as const,
       score: weight * (closeness * (s.match ?? 0) + (1 - closeness) * (1 - (s.match ?? 0)) * 0.7) + Math.random() * 0.35,
       why: `Parce que tu ${verb} « ${t.name} » — ${firstArtist(t.artist)}`,
     }))));
@@ -253,7 +256,7 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
       }
       const tops = await Promise.all(picks.map((p) => artistTopTracks(p.name, 6).then((ts) => ({ p, ts }))));
       return tops.flatMap(({ p, ts }) => shuffle(ts).slice(0, 2).map((t) => ({
-        name: t.name, artist: t.artist, sameArtistOk: false, kind: "artist" as const,
+        name: t.name, artist: t.artist, dz: t.dz, sameArtistOk: false, kind: "artist" as const,
         score: 0.45 + (adventure / 5) * 0.3 + p.match * 0.2 + Math.random() * 0.35,
         why: `Proche de ${a}`,
       })));
@@ -264,7 +267,7 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
   for (const s of styleSeeds) {
     const tag = (STYLE_TAGS[s] ?? [s])[0];
     jobs.push(tagTopTracks(tag, 100).then((list) => shuffle(list.slice(adventure >= 4 ? 20 : 0)).slice(0, 6).map((t) => ({
-      name: t.name, artist: t.artist, sameArtistOk: false, kind: "style" as const,
+      name: t.name, artist: t.artist, dz: t.dz, sameArtistOk: false, kind: "style" as const,
       score: 0.35 + (adventure / 5) * 0.35 + Math.random() * 0.35,
       why: `Style : ${s}`,
     }))));
@@ -329,11 +332,12 @@ export async function generate(token: string, count = 8, exclude: Set<string> = 
 }
 
 /* ---------- Files d'attente côté serveur (une par mode / style) ----------
- * La file garde des candidats Deezer NON recherchés sur Spotify. On ne cherche que le titre
- * à afficher, plus un seul d'avance, en commençant par ceux déjà connus du cache (0 appel). */
+ * La file garde des candidats Deezer. Une carte ne coûte AUCUN appel Spotify : elle est servie avec
+ * l'extrait Deezer de 30 s. Si le titre a déjà été cherché sur Spotify (cache disque), on reprend le
+ * résultat : trouvé → carte « Spotify » (écoute complète immédiate) ; introuvable → écarté d'office. */
 type Q = { cands: Candidate[]; ready: Reco[]; filling: Promise<void> | null; resolving: Promise<void> | null };
-const g = globalThis as unknown as { __recoQueues2?: Map<string, Q> };
-const queues: Map<string, Q> = g.__recoQueues2 ?? (g.__recoQueues2 = new Map());
+const g = globalThis as unknown as { __recoQueues3?: Map<string, Q> };
+const queues: Map<string, Q> = g.__recoQueues3 ?? (g.__recoQueues3 = new Map());
 const qKey = (style?: string) => (style ?? "").trim().toLowerCase();
 function getQueue(style?: string): Q {
   const k = qKey(style);
@@ -361,9 +365,17 @@ function stillNew(r: Reco, lib: Library, answered: Set<string>, proposed: Set<st
   return !lib.ids.has(r.id) && !lib.keys.has(k) && !answered.has(r.id) && !proposed.has(k);
 }
 
-const MAX_SEARCHES_PER_CARD = 6; // au-delà, on s'arrête (beaucoup d'introuvables) plutôt que d'enchaîner les recherches
+// Candidat Deezer → carte, sans appel Spotify (null : déjà connu comme introuvable sur Spotify, ou rien à écouter).
+function toReco(c: Candidate): Reco | null | "introuvable" {
+  const known = cachedSearch(c.artist, c.name);
+  if (known === null) return "introuvable";
+  if (known) return { ...known, why: c.why, spotify: true, dz: c.dz?.id, preview: c.dz?.preview ?? null, image: known.image ?? c.dz?.image ?? null };
+  if (!c.dz) return null;
+  return { id: `${DZ_PREFIX}${c.dz.id}`, name: c.name, artist: c.artist, album: c.dz.album, image: c.dz.image,
+    url: spotifySearchUrl(c.artist, c.name), preview: c.dz.preview, why: c.why, dz: c.dz.id };
+}
 
-// Trouve le prochain titre affichable : candidats en cache d'abord, puis une recherche Spotify à la fois.
+// Trouve le prochain titre affichable (aucun appel Spotify).
 async function resolveOne(token: string, style?: string): Promise<Reco | null> {
   const queue = getQueue(style);
   const fb = await readFeedback();
@@ -375,32 +387,22 @@ async function resolveOne(token: string, style?: string): Promise<Reco | null> {
     const seed = await readPlaylistSeed(token, plId);
     for (const t of seed.tracks) { proposed.add(trackKey(t.artist, t.name)); if (t.id) answered.add(t.id); }
   }
-  let searches = 0; let refills = 0;
-  let paused: RateLimitError | null = null;
+  let refills = 0; let hidden = 0;
   while (true) {
     if (!queue.cands.length) {
       if (refills++ >= 2) break;
       await fillCandidates(token, style);
       if (!queue.cands.length) continue;
     }
-    // Parmi les 6 prochains, un titre déjà cherché passe devant (aucun appel).
-    let i = queue.cands.slice(0, 6).findIndex(isCached);
-    if (i < 0) {
-      if (paused || searches >= MAX_SEARCHES_PER_CARD) {
-        // Recherche en pause ou trop d'introuvables : on n'utilise plus que le cache.
-        i = queue.cands.findIndex(isCached);
-        if (i < 0) break;
-      } else i = 0;
+    const c = queue.cands.shift()!;
+    const r = toReco(c);
+    if (r === "introuvable") { hidden++; continue; }
+    if (r && stillNew(r, lib, answered, proposed)) {
+      if (hidden) debug("reco", `${hidden} titre(s) écarté(s) : introuvables sur Spotify (déjà cherchés)`);
+      return r;
     }
-    const [c] = queue.cands.splice(i, 1);
-    if (!isCached(c)) searches++;
-    let r: Reco | null = null;
-    try { r = await resolveOnSpotify(c, token); }
-    catch (e) { if (e instanceof RateLimitError) { paused = e; queue.cands.unshift(c); continue; } }
-    if (r && stillNew(r, lib, answered, proposed)) return r;
   }
-  debug("reco", `aucun titre trouvé (recherches=${searches}, recharges=${refills}, candidats restants=${queue.cands.length}${paused ? ", recherche Spotify en pause" : ""})`);
-  if (paused) throw paused; // plus rien en cache et la recherche est en pause : on prévient
+  debug("reco", `aucun titre trouvé (recharges=${refills}, introuvables écartés=${hidden}, candidats restants=${queue.cands.length})`);
   return null;
 }
 
@@ -424,12 +426,25 @@ export async function nextReco(token: string, style?: string): Promise<Reco | nu
   let r: Reco | null = null;
   while (queue.ready.length && !r) { const c = queue.ready.shift()!; if (stillNew(c, lib, answered, proposed)) r = c; }
   if (!r) r = await resolveOne(token, style);
-  debug("reco", `prochain titre ${style ? `(style « ${style} »)` : "(pour toi)"} → ${r ? `« ${r.artist} — ${r.name} » [${r.why}]` : "aucun"} ; file : ${queue.cands.length} candidat(s), ${queue.ready.length} prêt(s)`);
-  if (r) await updateFeedback((f) => { f.proposed = [trackKey(r.artist, r.name), ...f.proposed].slice(0, 2000); });
+  // Les liens d'extrait Deezer expirent vite (~15 min) : on en reprend un neuf (1 appel Deezer, gratuit).
+  if (r?.dz) { const f = await freshTrack(r.dz); if (f) r = { ...r, preview: f.preview ?? r.preview ?? null }; }
+  debug("reco", `prochain titre ${style ? `(style « ${style} »)` : "(pour toi)"} → ${r ? `« ${r.artist} — ${r.name} » [${r.why}] ${r.spotify ? "(déjà connu sur Spotify)" : "(extrait Deezer)"}` : "aucun"} ; file : ${queue.cands.length} candidat(s), ${queue.ready.length} prêt(s)`);
+  if (r) { const k = trackKey(r.artist, r.name); await updateFeedback((f) => { f.proposed = [k, ...f.proposed].slice(0, 2000); }); }
   prefetch(token, style);
   if (queue.cands.length < 4) void fillCandidates(token, style).catch(() => {});
   return r;
 }
+
+// Retrouve une carte Deezer sur Spotify (« Écouter en entier », « J'aime », ajout) : 1 recherche au plus,
+// gardée sur disque. null = introuvable sur Spotify. RateLimitError si la recherche Spotify est en pause.
+export async function resolveReco(r: Reco, token: string): Promise<Reco | null> {
+  if (!r.id.startsWith(DZ_PREFIX)) return r; // déjà un titre Spotify
+  const found = await resolveOnSpotify({ name: r.name, artist: r.artist, why: r.why }, token);
+  return found ? { ...found, preview: r.preview ?? null, dz: r.dz, image: found.image ?? r.image } : null;
+}
+
+// Lien d'extrait neuf (le précédent a expiré).
+export async function freshPreview(dzId: number) { return (await freshTrack(dzId))?.preview ?? null; }
 
 // Après un changement de réponses aux questions, on repart de files neuves.
 export function resetQueue() { queues.clear(); }
