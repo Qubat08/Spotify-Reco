@@ -48,6 +48,7 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 | 🎵 **Enrichis ma playlist** | Choisis une de tes playlists Spotify (ex. musiques de film) : Découvrir ne propose que des titres dans son esprit, absents de la playlist, à y ajouter d'un clic. La playlist est lue une fois puis gardée en cache (relue seulement si elle change). |
 | ▶️ **Lecteur intégré** | Chaque carte Découvrir joue l'extrait Deezer de 30 s ; « 🎧 Écouter en entier » lance le titre complet via le Web Playback SDK (Spotify Premium). Lecture automatique des cartes désactivable. |
 | 📂 **Playlists** | Ajout d'un titre ou de tous tes coups de cœur à une playlist existante, à une nouvelle, ou à tes Titres likés. |
+| 🎛️ **Playlist sur mesure** | Page Playlists : « 30 titres pour courir / travailler / dîner… » (moments prêts ou texte libre, un ou plusieurs styles facultatifs, mélange mes artistes / équilibré / découvertes). La playlist est préparée avec Deezer et tes goûts, gardée sur ton PC et retouchable (retirer, glisser-déposer, remplacer, épingler puis régénérer, ajouter un titre). Elle n'est créée (ou mise à jour) sur Spotify que sur ton clic. |
 | 🧹 **Chasse aux doublons** | Page Doublons : repère le même morceau en double dans une playlist ou dans tes titres likés, même sous une autre fiche Spotify (remaster, version single / album, compilation). Les autres versions (live, remix…) sont signalées sans être cochées. Retrait après confirmation, à partir des copies en cache (très peu d'appels Spotify). |
 | 🚫 **Pas de doublons** | Les titres déjà likés, déjà dans tes playlists, les styles bannis et les artistes rejetés ne sont jamais proposés. |
 | ⌨️ **Clavier** | `←` j'aime pas · `→` j'aime · `↓` passer · `espace` écouter. |
@@ -67,6 +68,9 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
   <tr>
     <td><img src="docs/screenshots/doublons.jpg" alt="Chasse aux doublons"><p align="center"><b>Chasse aux doublons</b><br><sub>Même fiche en double, remaster, autres versions (live…), avec écoute de chaque version.</sub></p></td>
     <td><img src="docs/screenshots/doublons-confirmation.jpg" alt="Confirmation du retrait"><p align="center"><b>Confirmation du retrait</b><br><sub>Rien n'est retiré sans ta validation.</sub></p></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img src="docs/screenshots/playlists-sur-mesure.jpg" alt="Playlist sur mesure" width="520"><p align="center"><b>Playlist sur mesure</b><br><sub>« 15 titres pour courir », rock + électro : préparée dans le site, retouchable, créée sur Spotify d'un clic.</sub></p></td>
   </tr>
 </table>
 
@@ -164,6 +168,7 @@ Tout reste sur ton PC, dans le dossier `data/` (monté dans le conteneur, et exc
 | `profile.json` | Tes réponses aux questions de départ |
 | `feedback.json` | Tes j'aime / j'aime pas |
 | `*-cache.json` | Caches (likes, tops, playlists, recherches) pour limiter les appels à Spotify |
+| `generated-playlists.json` | Tes playlists sur mesure (page Playlists) |
 | `spotify-cooldown.json` | Pause éventuelle imposée par Spotify |
 
 Pour repartir de zéro, supprime le contenu de `data/`.
@@ -178,6 +183,8 @@ Une appli Spotify en mode développement a un quota d'appels faible. Le site est
 - **Pause automatique** : si Spotify répond « trop de requêtes » (429), seul le type d'appel concerné est mis en pause. Le reste du site continue.
 
 Une carte passée ou rejetée ne coûte aucun appel Spotify ; un « J'aime » en coûte un ou deux. Le détail est visible sur **http://127.0.0.1:3000/api/spotify-stats**.
+
+Une playlist sur mesure ne coûte rien tant qu'elle reste dans le site. À la création sur Spotify : une recherche par titre jamais vu (par ISRC, au rythme de 10 par minute), puis 2 ou 3 appels pour créer et remplir la playlist.
 
 Le bouton « ↻ Actualiser depuis Spotify » de l'accueil force la mise à jour des caches.
 
@@ -201,11 +208,13 @@ app/
 ├── page.tsx              Accueil (profil, tops, derniers likes)
 ├── onboarding/           Questions de départ
 ├── decouvrir/            Cartes j'aime / j'aime pas, styles, choix de playlist
+├── playlists/            Playlists sur mesure (génération, retouches, création sur Spotify)
 ├── doublons/             Chasse aux doublons (playlists et titres likés)
 ├── player.tsx            Lecteur Web Playback partagé
 └── api/
     ├── auth/             Connexion Spotify (OAuth)
     ├── reco/             Propositions, avis, likes, ajout en playlist, styles
+    ├── playlists/        Playlists sur mesure : génération, retouches, recherche, export
     ├── doublons/         Analyse et retrait des doublons
     ├── player/           Lecture sur le lecteur intégré
     └── spotify-stats/    Compteurs d'appels Spotify
@@ -217,6 +226,9 @@ lib/
 ├── library.ts            Likes et playlists (cache + synchro)
 ├── duplicates.ts         Détection des doublons (titres nettoyés, ISRC, durées)
 ├── dedupe.ts             Analyse et retrait des doublons sur Spotify
+├── moments.ts            Moments proposés (courir, travailler, dîner…)
+├── genPlaylist.ts        Génération et stockage des playlists sur mesure
+├── genExport.ts          Création sur Spotify (recherche par ISRC, en arrière-plan)
 └── profile.ts, feedback.ts, taste.ts, ...
 data/                     Tes données (non versionné)
 docs/screenshots/         Captures du README
@@ -245,6 +257,7 @@ Le rôle humain a été de décrire les besoins, de créer les applis Spotify et
 - [x] Lecture automatique désactivable
 - [x] Écarter les titres introuvables sur Spotify
 - [x] Extrait Deezer par défaut, titre complet à la demande
+- [x] Playlists sur mesure (courir, travailler, dîner…)
 
 ---
 

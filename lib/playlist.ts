@@ -9,8 +9,8 @@ export async function api(method: string, path: string, token: string, body?: un
   return spotifyFetch(method, path, token, body);
 }
 
-export async function createPlaylist(token: string, name = NAME): Promise<string> {
-  const body = { name, description: name === NAME ? "Les découvertes que tu as aimées sur Spotify Reco." : "Créée depuis Spotify Reco.", public: false };
+export async function createPlaylist(token: string, name = NAME, description?: string): Promise<string> {
+  const body = { name, description: description ?? (name === NAME ? "Les découvertes que tu as aimées sur Spotify Reco." : "Créée depuis Spotify Reco."), public: false };
   let res = await api("POST", "/me/playlists", token, body);
   if (res.status === 404 || res.status === 405) {
     // Ancienne route de l'API Spotify
