@@ -123,6 +123,8 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     if (longPause > Date.now()) { dlog(`pause Spotify jusqu'à ${new Date(longPause).toLocaleTimeString()} : aucune demande`); setLoading(false); return; } // aucune demande pendant la pause
     const id = ++requestId.current;
     if (retryRef.current) { clearInterval(retryRef.current); retryRef.current = null; setPause(null); }
+    // Nouveau style / playlist : la carte affichée disparaît, son écoute aussi.
+    if (recoRef.current && sameCard(currentRef.current, recoRef.current)) pausePlayer();
     setLoading(true); setError(null); setReco(null);
     const pl = playlistRef.current;
     apiJson(`/api/reco/next${pl ? `?playlist=${encodeURIComponent(pl.id)}` : s ? `?style=${encodeURIComponent(s)}` : ""}`).then((d) => {
@@ -132,7 +134,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
       else if (d.error) setError(d.error); else show(d.reco);
     }).catch((e) => { console.error("[Découvrir] chargement impossible", e); if (id === requestId.current) setError("Impossible de charger les découvertes."); })
       .finally(() => { if (id === requestId.current) setLoading(false); });
-  }, [show, waitAndRetry, longPause]);
+  }, [show, waitAndRetry, longPause, pausePlayer]);
   loadRef.current = loadFirst;
 
   // Au premier affichage : style de l'adresse, sinon le dernier choisi.
@@ -237,8 +239,10 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     const id = requestId.current;
     setCardMsg(null);
     setAnim(liked === true ? "out-right" : liked === false ? "out-left" : "out-down");
-    // Lecture auto coupée : on n'enchaîne pas, on arrête l'écoute de la carte qu'on quitte.
-    if (!autoplayRef.current && sameCard(currentRef.current, reco)) pausePlayer();
+    // On arrête l'écoute de la carte qu'on quitte (avec la lecture auto, la carte suivante prend le relais ;
+    // sinon l'ancien extrait continuait quand la suivante n'en avait pas, ou pendant une pause Spotify).
+    const wasCurrent = sameCard(currentRef.current, reco);
+    if (wasCurrent) pausePlayer();
     if (liked) { setLikes((l) => [reco, ...l.filter((x) => x.id !== reco.id)]); setSessionLikes((n) => n + 1); }
     const wait = new Promise((r) => setTimeout(r, 260));
     try {
@@ -251,6 +255,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
       if (liked && (res.notFound || res.keep)) { setLikes((l) => l.filter((x) => x.id !== reco.id)); setSessionLikes((n) => Math.max(0, n - 1)); }
       if (res.keep) { // « J'aime » non enregistré : la recherche Spotify est en pause, la carte reste
         setAnim("in");
+        if (wasCurrent && autoplayRef.current) listenTo(reco); // la carte reste : on reprend son écoute
         setCardMsg(`Spotify demande une pause : réessaie « J'aime » dans ${res.retryAfter ?? "quelques"} s.`);
         return;
       }
@@ -265,7 +270,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     } finally {
       busy.current = false;
     }
-  }, [show, pausePlayer, waitAndRetry]);
+  }, [show, pausePlayer, waitAndRetry, listenTo]);
 
   // Retrouve la carte sur Spotify (une recherche au plus, gardée en cache côté serveur).
   // Introuvable → la carte est écartée et on passe à la suivante. null si rien à faire.

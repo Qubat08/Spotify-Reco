@@ -189,7 +189,12 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
         if (modeRef.current !== "embed") switchMode("sdk");
         if (pending.current && modeRef.current === "sdk") { const p = pending.current; pending.current = null; playOnSdk(p); }
       } else if (e.type === "state") {
-        if (previewRef.current) return; // un extrait Deezer joue : l'état du lecteur Spotify ne compte pas
+        if (previewRef.current) {
+          // Un extrait Deezer joue : l'état du lecteur Spotify ne compte pas. Si un titre complet démarre
+          // malgré tout (demande de lecture partie juste avant de changer de carte), on le coupe.
+          if (!e.state.paused) sdk.player?.pause();
+          return;
+        }
         setPlaying(!e.state.paused);
         setPos({ position: e.state.position, duration: e.state.duration, at: Date.now() });
       } else if (e.type === "error") {
@@ -247,9 +252,10 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
   const playPreview = useCallback((t: TasteTrack) => {
     if (!t.preview) return;
     if (previewRef.current && currentRef.current?.id === t.id) { togglePlay(); return; }
-    if (!previewRef.current && playingRef.current) {
+    if (!previewRef.current) {
+      // Toujours couper Spotify (même si son état « en lecture » n'est pas encore remonté), sinon les deux jouent.
       if (modeRef.current === "sdk") sdk.player?.pause();
-      else if (modeRef.current === "embed") embed.ctrl?.togglePlay();
+      else if (modeRef.current === "embed" && playingRef.current) embed.ctrl?.togglePlay();
     }
     let a = audioRef.current;
     if (!a) {
@@ -282,7 +288,12 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
     a.play().catch((e) => { if ((e as Error).name === "NotAllowedError") setNotice({ text: "Le navigateur a bloqué la lecture : clique sur ▶ dans la barre du bas." }); });
   }, [togglePlay, volume, muted]);
 
-  const pause = useCallback(() => { if (playingRef.current) togglePlay(); }, [togglePlay]);
+  // Arrête l'écoute, même si la lecture vient juste d'être demandée et que l'état « en lecture » n'est pas encore remonté.
+  const pause = useCallback(() => {
+    if (previewRef.current) audioRef.current?.pause();
+    else if (modeRef.current === "sdk") { sdk.player?.pause(); setPlaying(false); }
+    else if (modeRef.current === "embed" && playingRef.current) embed.ctrl?.togglePlay();
+  }, []);
 
   const step = (dir: 1 | -1) => {
     const list = queue.current;
