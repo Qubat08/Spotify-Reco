@@ -1,7 +1,7 @@
 // Enregistre « j'aime / j'aime pas » (ou « passer ») et renvoie la découverte suivante.
 import { NextRequest, NextResponse } from "next/server";
 import { getAccessToken } from "@/lib/session";
-import { nextReco, resolveReco, PLAYLIST_PREFIX, DZ_PREFIX, type Reco } from "@/lib/reco";
+import { nextReco, resolveReco, PLAYLIST_PREFIX, DZ_PREFIX, SpotifyDownError, type Reco } from "@/lib/reco";
 import { updateFeedback } from "@/lib/feedback";
 import { recordHistory } from "@/lib/history";
 import { RateLimitError } from "@/lib/spotify";
@@ -31,6 +31,8 @@ export async function POST(req: NextRequest) {
       if (r) t = { ...r, why: t.why ?? "" }; else notFound = true;
     } catch (e) {
       if (e instanceof RateLimitError) { warn("api", `/api/reco/feedback → recherche Spotify en pause ${e.retryAfter} s (j'aime non enregistré)`); return NextResponse.json({ error: e.message, retryAfter: e.retryAfter, keep: true }, { status: 429 }); }
+      // Spotify ne répond pas : le « J'aime » n'est pas enregistré et la carte reste (rien n'est noté « introuvable »).
+      if (e instanceof SpotifyDownError) { warn("api", `/api/reco/feedback → Spotify ne répond pas (j'aime non enregistré)`); return NextResponse.json({ error: e.message, keep: true }, { status: 503 }); }
       throw e;
     }
     debug("api", `j'aime « ${t.artist} — ${t.name} » → ${notFound ? "introuvable sur Spotify, écarté" : `trouvé sur Spotify (${t.id})`}`);

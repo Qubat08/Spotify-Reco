@@ -277,7 +277,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
           body: JSON.stringify({ track: reco, liked, style: s, playlist: pl?.id, playlistName: pl?.name, next: false }) })
           .then((res) => {
             if (res.notFound) undoLike(`« ${reco.name} » est introuvable sur Spotify : je l'ai écarté.`);
-            else if (res.keep) undoLike(`« ${reco.name} » n'a pas été aimé : Spotify demande une pause. Réessaie plus tard.`);
+            else if (res.keep) undoLike(`« ${reco.name} » n'a pas été aimé : ${res.retryAfter ? "Spotify demande une pause. Réessaie plus tard." : res.error ?? "réessaie plus tard."}`);
             else if (res.error) undoLike(`« ${reco.name} » n'a pas été aimé : ${res.error}`);
             else if (res.liked) { const t = res.liked as Reco; setLikes((l) => [t, ...l.filter((x) => x.id !== reco.id && x.id !== t.id)]); }
           })
@@ -301,7 +301,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
       if (res.keep) { // « J'aime » non enregistré : la recherche Spotify est en pause, la carte reste
         setAnim("in");
         if (wasCurrent && autoplayRef.current) listenTo(reco); // la carte reste : on reprend son écoute
-        setCardMsg(`Spotify demande une pause : réessaie « J'aime » dans ${res.retryAfter ?? "quelques"} s.`);
+        setCardMsg(res.retryAfter ? `Spotify demande une pause : réessaie « J'aime » dans ${res.retryAfter} s.` : `${res.error ?? "Spotify ne répond pas."} Réessaie « J'aime ».`);
         return;
       }
       if (res.notFound) showFlash(`« ${reco.name} » est introuvable sur Spotify : je l'ai écarté.`);

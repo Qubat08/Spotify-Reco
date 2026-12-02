@@ -1,9 +1,10 @@
 // Moteur de découvertes : part de tes goûts (Spotify + questions + j'aime/j'aime pas),
 // demande à Deezer des titres proches et filtre. Les cartes sont servies depuis Deezer (extrait de 30 s) :
 // on ne cherche le titre sur Spotify qu'à la demande (« Écouter en entier », « J'aime », ajout à une playlist).
-import { spotifyGet, RateLimitError } from "./spotify";
+import { RateLimitError } from "./spotify";
 import { cachedSearch, storeSearch, countSearch } from "./searchCache";
-import { readTaste, fmt, type Taste, type TasteTrack, type Track } from "./taste";
+import { findTrack, searchWith } from "./spotifySearch";
+import { readTaste, fmt, type Taste, type TasteTrack } from "./taste";
 import { readProfile } from "./profile";
 import { readFeedback, updateFeedback, liked, norm, trackKey, type Feedback } from "./feedback";
 import { readLibrary, type Library } from "./library";
@@ -58,22 +59,24 @@ export async function resolveOnSpotify(c: { name: string; artist: string; why: s
   const known = cachedSearch(c.artist, c.name);
   countSearch(known !== undefined);
   if (known !== undefined) return known ? { ...known, why: c.why, spotify: true } : null;
-  const q = `track:${c.name} artist:${c.artist}`;
   try {
-    const r = await spotifyGet<{ tracks: { items: Track[] } }>(`/search?type=track&limit=5&q=${encodeURIComponent(q)}`, token);
-    // On garde le premier résultat dont l'artiste correspond bien (évite les reprises et homonymes).
-    const want = norm(c.artist);
-    const same = (n: string) => n === want || (n.length > 3 && want.includes(n)) || (want.length > 3 && n.includes(want));
-    const hit = r.tracks.items.find((t) => t.artists.some((a) => same(norm(a.name)))) ?? null;
+    // Plusieurs essais (nom exact, nom nettoyé, recherche libre) ; toujours le bon artiste (évite reprises et homonymes).
+    const { hit, tries } = await findTrack(c.artist, c.name, searchWith(token));
     const track = hit ? fmt(hit) : null;
     storeSearch(c.artist, c.name, track);
-    debug("reco", `recherche Spotify « ${c.artist} — ${c.name} » → ${track ? `trouvé (${track.id})` : `introuvable (${r.tracks.items.length} résultat(s) sans le bon artiste)`}`);
+    debug("reco", `recherche Spotify « ${c.artist} — ${c.name} » → ${track ? `trouvé (${track.id}${track.name !== c.name ? ` : « ${track.name} »` : ""})` : "introuvable"} en ${tries} recherche(s)`);
     return track ? { ...track, why: c.why, spotify: true } : null;
   } catch (e) {
     if (e instanceof RateLimitError) throw e; // recherche en pause : la file se rabat sur les titres déjà connus
+    // Spotify en panne passagère (503…) ou réseau : surtout pas « introuvable » (rien n'est gardé en cache).
     warn("reco", `recherche Spotify « ${c.artist} — ${c.name} » en échec :`, e instanceof Error ? e.message : e);
-    return null;
+    throw new SpotifyDownError();
   }
+}
+
+// Spotify n'a pas répondu (erreur 5xx, réseau) : le titre n'est pas « introuvable », il faut réessayer plus tard.
+export class SpotifyDownError extends Error {
+  constructor() { super("Spotify ne répond pas pour le moment, réessaie dans quelques secondes."); }
 }
 
 

@@ -7,7 +7,7 @@
 // en cas de pause imposée par Spotify, on reprend où on en était.
 import { spotifyGet, spotifyFetch, RateLimitError } from "./spotify";
 import { cachedSearch, storeSearch, countSearch } from "./searchCache";
-import { norm } from "./feedback";
+import { findTrack } from "./spotifySearch";
 import { fmt, type Track } from "./taste";
 import { api, addItems, createPlaylist, spotifyError } from "./playlist";
 import { forgetTargets } from "./targets";
@@ -37,12 +37,10 @@ async function findOnSpotify(t: GTrack, token: string, job: ExportJob): Promise<
   if (known !== undefined) return known?.id ?? null;
   // Une erreur (connexion expirée, réseau…) arrête l'export : le titre n'est surtout pas noté « introuvable ».
   const search = (q: string, limit: number) => { job.searches++; return spotifyGet<{ tracks: { items: Track[] } }>(`/search?type=track&limit=${limit}&q=${encodeURIComponent(q)}`, token); };
-  let hit: Track | undefined;
+  let hit: Track | undefined | null;
   if (t.isrc) hit = (await search(`isrc:${t.isrc}`, 1)).tracks.items[0];
-  if (!hit) { // même règle que les découvertes : le bon artiste (évite reprises et homonymes)
-    const want = norm(t.artist.split(",")[0]);
-    const same = (n: string) => n === want || (n.length > 3 && want.includes(n)) || (want.length > 3 && n.includes(want));
-    hit = (await search(`track:${t.name} artist:${t.artist.split(",")[0]}`, 5)).tracks.items.find((x) => x.artists.some((a) => same(norm(a.name))));
+  if (!hit) { // même règle que les découvertes : le bon artiste (évite reprises et homonymes), plusieurs essais
+    hit = (await findTrack(t.artist, t.name, async (q, limit) => (await search(q, limit)).tracks.items)).hit;
   }
   storeSearch(t.artist, t.name, hit ? fmt(hit) : null);
   debug("playlists", `Spotify « ${t.artist} — ${t.name} » → ${hit ? hit.id : "introuvable"}`);
