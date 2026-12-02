@@ -267,6 +267,30 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     if (liked) { setLikes((l) => [reco, ...l.filter((x) => x.id !== reco.id)]); setSessionLikes((n) => n + 1); }
     const wait = new Promise((r) => setTimeout(r, 260));
     try {
+      if (liked === true) {
+        // « J'aime » : la carte suivante n'attend pas la recherche Spotify du titre aimé (jusqu'à quelques
+        // secondes quand le budget d'appels Spotify est serré). Les deux demandes partent en même temps ;
+        // le résultat du « J'aime » arrive ensuite en arrière-plan.
+        const pl = playlistRef.current; const s = styleRef.current;
+        const undoLike = (msg: string) => { setLikes((l) => l.filter((x) => x.id !== reco.id)); setSessionLikes((n) => Math.max(0, n - 1)); showFlash(msg); };
+        apiJson("/api/reco/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ track: reco, liked, style: s, playlist: pl?.id, playlistName: pl?.name, next: false }) })
+          .then((res) => {
+            if (res.notFound) undoLike(`« ${reco.name} » est introuvable sur Spotify : je l'ai écarté.`);
+            else if (res.keep) undoLike(`« ${reco.name} » n'a pas été aimé : Spotify demande une pause. Réessaie plus tard.`);
+            else if (res.error) undoLike(`« ${reco.name} » n'a pas été aimé : ${res.error}`);
+            else if (res.liked) { const t = res.liked as Reco; setLikes((l) => [t, ...l.filter((x) => x.id !== reco.id && x.id !== t.id)]); }
+          })
+          .catch(() => undoLike(`« ${reco.name} » n'a pas été aimé : connexion perdue.`));
+        const [d] = await Promise.all([
+          apiJson(`/api/reco/next${pl ? `?playlist=${encodeURIComponent(pl.id)}` : s ? `?style=${encodeURIComponent(s)}` : ""}`),
+          wait,
+        ]);
+        if (id !== requestId.current) return;
+        if (d.retryAfter) waitAndRetry(d.retryAfter);
+        else if (d.error) setError(d.error); else { setError(null); show(d.reco); }
+        return;
+      }
       const [res] = await Promise.all([
         apiJson("/api/reco/feedback", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ track: reco, liked, style: styleRef.current, playlist: playlistRef.current?.id, playlistName: playlistRef.current?.name }) }),

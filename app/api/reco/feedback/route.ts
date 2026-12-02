@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   const token = await getAccessToken().catch(() => null);
   if (!token) return NextResponse.json({ error: "non connecté" }, { status: 401 });
-  const body = (await req.json().catch(() => null)) as { track?: Reco; liked?: boolean | null; style?: string; playlist?: string; playlistName?: string } | null;
+  const body = (await req.json().catch(() => null)) as { track?: Reco; liked?: boolean | null; style?: string; playlist?: string; playlistName?: string; next?: boolean } | null;
   let t = body?.track;
   if (!body || !t?.id || typeof t.name !== "string" || typeof t.artist !== "string") return NextResponse.json({ error: "titre manquant" }, { status: 400 });
 
@@ -49,6 +49,11 @@ export async function POST(req: NextRequest) {
       });
     });
     likes = f.answers.filter((a) => a.liked).length;
+  }
+  // next: false = la page demande la carte suivante de son côté (en parallèle) : on ne sert que le résultat du « J'aime ».
+  if (body.next === false) {
+    debug("api", `/api/reco/feedback → réponse enregistrée sans carte suivante (${Date.now() - t0} ms)`);
+    return NextResponse.json({ likes, liked: body.liked === true && !notFound ? track : undefined, notFound: notFound || undefined });
   }
   try {
     const reco = await nextReco(token, style);

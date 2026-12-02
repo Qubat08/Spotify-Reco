@@ -436,14 +436,15 @@ async function resolveOne(token: string, style?: string): Promise<Reco | null> {
   return null;
 }
 
-// Prépare un seul titre d'avance, en arrière-plan.
+// Prépare deux titres d'avance, en arrière-plan (aucun appel Spotify : seulement Deezer).
 function prefetch(token: string, style?: string) {
   const queue = getQueue(style);
-  if (queue.resolving || queue.ready.length >= 1) return;
-  queue.resolving = resolveOne(token, style)
-    .then((r) => { if (r) queue.ready.push(r); })
-    .catch((e) => debug("reco", "préchargement interrompu :", e instanceof Error ? e.message : e))
-    .finally(() => { queue.resolving = null; });
+  if (queue.resolving || queue.ready.length >= 2) return;
+  const p: Promise<void> = resolveOne(token, style)
+    .then((r) => { if (r) queue.ready.push(r); return !!r; })
+    .catch((e) => { debug("reco", "préchargement interrompu :", e instanceof Error ? e.message : e); return false; })
+    .then((more) => { if (queue.resolving === p) queue.resolving = null; if (more) prefetch(token, style); });
+  queue.resolving = p;
 }
 
 export async function nextReco(token: string, style?: string): Promise<Reco | null> {
@@ -462,7 +463,8 @@ export async function nextReco(token: string, style?: string): Promise<Reco | nu
   debug("reco", `prochain titre ${style ? `(style « ${style} »)` : "(pour toi)"} → ${r ? `« ${r.artist} — ${r.name} » [${r.why}] ${r.spotify ? "(déjà connu sur Spotify)" : "(extrait Deezer)"}` : "aucun"} ; file : ${queue.cands.length} candidat(s), ${queue.ready.length} prêt(s)`);
   if (r) { const k = trackKey(r.artist, r.name); await updateFeedback((f) => { f.proposed = [k, ...f.proposed].slice(0, 2000); }); }
   prefetch(token, style);
-  if (queue.cands.length < 4) void fillCandidates(token, style).catch(() => {});
+  if (queue.cands.length < 8) void fillCandidates(token, style).catch(() => {}); // recharge tôt : jamais d'attente de 5 s
+
   return r;
 }
 
