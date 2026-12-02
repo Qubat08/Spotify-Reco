@@ -5,7 +5,7 @@ import { spotifyGet, RateLimitError } from "./spotify";
 import { cachedSearch, storeSearch, countSearch } from "./searchCache";
 import { readTaste, fmt, type Taste, type TasteTrack, type Track } from "./taste";
 import { readProfile } from "./profile";
-import { readFeedback, updateFeedback, liked, norm, trackKey } from "./feedback";
+import { readFeedback, updateFeedback, liked, norm, trackKey, type Feedback } from "./feedback";
 import { readLibrary, type Library } from "./library";
 import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar, recoSource, freshTrack, type DzInfo } from "./deezer";
 import { debug, warn } from "./log";
@@ -16,7 +16,8 @@ export const PLAYLIST_PREFIX = "playlist:";
 export const playlistOf = (style?: string) => (style?.startsWith(PLAYLIST_PREFIX) ? style.slice(PLAYLIST_PREFIX.length) : null);
 
 // id = id Spotify quand le titre a été retrouvé sur Spotify (spotify: true), sinon « dz:<id Deezer> ».
-export type Reco = TasteTrack & { why: string; spotify?: boolean; dz?: number };
+// seed = clé « artiste|titre » du titre aimé qui a servi de point de départ (s'il y en a un).
+export type Reco = TasteTrack & { why: string; spotify?: boolean; dz?: number; seed?: string };
 export const DZ_PREFIX = "dz:";
 const spotifySearchUrl = (artist: string, name: string) => `https://open.spotify.com/search/${encodeURIComponent(`${firstArtistOf(artist)} ${name}`)}`;
 function firstArtistOf(a: string) { return a.split(",")[0].trim(); }
@@ -31,7 +32,12 @@ export const STYLE_TAGS: Record<string, string[]> = {
 };
 
 type Kind = "track" | "artist" | "style" | "near" | "gem";
-type Candidate = { name: string; artist: string; score: number; why: string; sameArtistOk: boolean; kind?: Kind; dz?: DzInfo };
+type Candidate = { name: string; artist: string; score: number; why: string; sameArtistOk: boolean; kind?: Kind; dz?: DzInfo; seed?: string };
+
+// Titres retirés des coups de cœur : ils ne servent plus de point de départ, et les cartes déjà
+// préparées à partir d'eux (file d'attente en mémoire) sont écartées.
+const removedKeys = (fb: Feedback) => new Set(fb.answers.filter((a) => a.removed).flatMap((a) => [a.id, trackKey(a.artist, a.name)]));
+const fromRemoved = (c: { seed?: string }, removed: Set<string>) => !!c.seed && removed.has(c.seed);
 
 const shuffle = <T,>(a: T[]) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
 const firstArtist = (a: string) => a.split(",")[0].trim();
@@ -158,7 +164,7 @@ function styleJobs(style: string, adventure: number, likes: ReturnType<typeof li
     jobs.push(similarTracks(firstArtist(l.artist), l.name, 30).then((list) => list.map((x) => ({
       name: x.name, artist: x.artist, dz: x.dz, sameArtistOk: adventure <= 2, kind: "track" as const,
       score: 0.8 + (x.match ?? 0) * 0.5 + Math.random() * 0.3,
-      why: `${label} · parce que tu as aimé « ${l.name} »`,
+      why: `${label} · parce que tu as aimé « ${l.name} »`, seed: trackKey(l.artist, l.name),
     }))));
   }
 
@@ -221,7 +227,10 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
 
   // ---- Graines ----
   const likedSeeds = shuffle(likes.slice(0, 15)).slice(0, 3);
-  const trackSeeds = shuffle([...taste.topTracks, ...taste.savedTracks]).slice(0, adventure <= 2 ? 4 : 2);
+  // Un titre retiré des coups de cœur ne sert plus de graine, même s'il reste dans tes titres Spotify.
+  const removed = removedKeys(fb);
+  const trackSeeds = shuffle([...taste.topTracks, ...taste.savedTracks].filter((t) => !removed.has(t.id) && !removed.has(trackKey(t.artist, t.name))))
+    .slice(0, adventure <= 2 ? 4 : 2);
   const artistPool = [...new Set([...taste.topArtists.map((a) => a.name), ...(profile?.artists ?? []), ...likes.map((l) => firstArtist(l.artist))])];
   const artistSeeds = shuffle(artistPool).slice(0, adventure >= 4 ? 4 : 2);
   const styleSeeds = shuffle(profile?.styles ?? []).slice(0, adventure >= 3 ? 2 : 1);
@@ -239,7 +248,7 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
     jobs.push(similarTracks(firstArtist(t.artist), t.name, 40).then((list) => list.map((s) => ({
       name: s.name, artist: s.artist, dz: s.dz, sameArtistOk: adventure <= 2, kind: "track" as const,
       score: weight * (closeness * (s.match ?? 0) + (1 - closeness) * (1 - (s.match ?? 0)) * 0.7) + Math.random() * 0.35,
-      why: `Parce que tu ${verb} « ${t.name} » — ${firstArtist(t.artist)}`,
+      why: `Parce que tu ${verb} « ${t.name} » — ${firstArtist(t.artist)}`, seed: trackKey(t.artist, t.name),
     }))));
   }
 
@@ -369,10 +378,10 @@ function stillNew(r: Reco, lib: Library, answered: Set<string>, proposed: Set<st
 function toReco(c: Candidate): Reco | null | "introuvable" {
   const known = cachedSearch(c.artist, c.name);
   if (known === null) return "introuvable";
-  if (known) return { ...known, why: c.why, spotify: true, dz: c.dz?.id, preview: c.dz?.preview ?? null, image: known.image ?? c.dz?.image ?? null };
+  if (known) return { ...known, why: c.why, spotify: true, dz: c.dz?.id, preview: c.dz?.preview ?? null, image: known.image ?? c.dz?.image ?? null, seed: c.seed };
   if (!c.dz) return null;
   return { id: `${DZ_PREFIX}${c.dz.id}`, name: c.name, artist: c.artist, album: c.dz.album, image: c.dz.image,
-    url: spotifySearchUrl(c.artist, c.name), preview: c.dz.preview, why: c.why, dz: c.dz.id };
+    url: spotifySearchUrl(c.artist, c.name), preview: c.dz.preview, why: c.why, dz: c.dz.id, seed: c.seed };
 }
 
 // Trouve le prochain titre affichable (aucun appel Spotify).
@@ -387,6 +396,7 @@ async function resolveOne(token: string, style?: string): Promise<Reco | null> {
     const seed = await readPlaylistSeed(token, plId);
     for (const t of seed.tracks) { proposed.add(trackKey(t.artist, t.name)); if (t.id) answered.add(t.id); }
   }
+  const removed = removedKeys(fb);
   let refills = 0; let hidden = 0;
   while (true) {
     if (!queue.cands.length) {
@@ -395,6 +405,7 @@ async function resolveOne(token: string, style?: string): Promise<Reco | null> {
       if (!queue.cands.length) continue;
     }
     const c = queue.cands.shift()!;
+    if (fromRemoved(c, removed)) continue; // préparé à partir d'un titre retiré des coups de cœur
     const r = toReco(c);
     if (r === "introuvable") { hidden++; continue; }
     if (r && stillNew(r, lib, answered, proposed)) {
@@ -424,7 +435,8 @@ export async function nextReco(token: string, style?: string): Promise<Reco | nu
   const answered = new Set(fb.answers.map((a) => a.id));
   const proposed = new Set(fb.proposed);
   let r: Reco | null = null;
-  while (queue.ready.length && !r) { const c = queue.ready.shift()!; if (stillNew(c, lib, answered, proposed)) r = c; }
+  const removed = removedKeys(fb);
+  while (queue.ready.length && !r) { const c = queue.ready.shift()!; if (!fromRemoved(c, removed) && stillNew(c, lib, answered, proposed)) r = c; }
   if (!r) r = await resolveOne(token, style);
   // Les liens d'extrait Deezer expirent vite (~15 min) : on en reprend un neuf (1 appel Deezer, gratuit).
   if (r?.dz) { const f = await freshTrack(r.dz); if (f) r = { ...r, preview: f.preview ?? r.preview ?? null }; }
