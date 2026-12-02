@@ -1,9 +1,10 @@
 "use client";
 // Historique des découvertes : statistiques par style, artistes préférés et liste filtrable des réponses.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { Action, HistoryView } from "@/lib/history";
 import { usePlayer } from "../player";
+import { findPreview } from "../previewLookup";
 import { appUri } from "@/lib/links";
 
 const ACTIONS: Record<Action, { label: string; icon: string; cls: string }> = {
@@ -32,19 +33,11 @@ function when(iso: string) {
 
 export default function History({ view }: { view: HistoryView }) {
   const { current, playing, playPreview } = usePlayer();
-  // Lecture = extrait Deezer de 30 s (jamais le titre complet Spotify). Lien trouvé une fois puis gardé.
-  const previews = useRef(new Map<string, { preview: string; dz: number } | null>());
+  // Lecture = extrait Deezer de 30 s (jamais le titre complet Spotify).
   const [playMsg, setPlayMsg] = useState<string | null>(null);
   async function listen(t: { id: string; name: string; artist: string; album: string; url: string; image: string | null }) {
     setPlayMsg(null);
-    let p = previews.current.get(t.id);
-    if (p === undefined) {
-      const dz = t.id.startsWith("dz:") ? Number(t.id.slice(3)) : null;
-      const qs = dz ? `dz=${dz}` : `artist=${encodeURIComponent(t.artist)}&name=${encodeURIComponent(t.name)}`;
-      const d = await fetch(`/api/reco/preview?${qs}`).then((r) => r.json()).catch(() => null);
-      p = d?.preview ? { preview: d.preview as string, dz: Number(d.dz ?? dz) } : null;
-      if (d) previews.current.set(t.id, p); // erreur réseau : on réessaiera au prochain clic
-    }
+    const p = await findPreview(t);
     if (!p) { setPlayMsg(`Pas d'extrait disponible pour « ${t.name} ».`); return; }
     playPreview({ ...t, preview: p.preview, dz: p.dz } as Parameters<typeof playPreview>[0]);
   }

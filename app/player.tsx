@@ -12,6 +12,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { TasteTrack } from "@/lib/taste";
 import { appUri } from "@/lib/links";
+import { findPreview } from "./previewLookup";
 
 /* ---------- Types minimaux des deux API Spotify ---------- */
 type SdkState = { paused: boolean; position: number; duration: number; track_window: { current_track: { id: string | null } } };
@@ -386,11 +387,17 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
 }
 
 export function PlayableTrack({ t, list, rank, onRemove, onAdd }: { t: TasteTrack; list: TasteTrack[]; rank?: number; onRemove?: () => void; onAdd?: () => void }) {
-  const { current, playing, play } = usePlayer();
+  const { current, playing, play, playPreview } = usePlayer();
   const isCurrent = current?.id === t.id;
+  // Clic = extrait Deezer de 30 s (accueil, coups de cœur) ; sans extrait trouvé, le titre complet Spotify.
+  const listen = async () => {
+    const p = await findPreview(t);
+    if (p) playPreview({ ...t, preview: p.preview, dz: p.dz } as TasteTrack);
+    else play(t, list);
+  };
   return (
-    <div className={`track ${rank ? "" : "no-rank"} ${isCurrent ? "active" : ""}`} onClick={() => play(t, list)} role="button" tabIndex={0}
-      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); play(t, list); } }}>
+    <div className={`track ${rank ? "" : "no-rank"} ${isCurrent ? "active" : ""}`} onClick={listen} role="button" tabIndex={0}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); listen(); } }}>
       {rank !== undefined && (
         <span className="track-rank">
           <span className="rank-num">{isCurrent && playing ? <span className="eq"><i /><i /><i /></span> : rank}</span>
