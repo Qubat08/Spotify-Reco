@@ -4,21 +4,23 @@
 import { promises as fs } from "fs";
 import path from "path";
 import { randomUUID } from "crypto";
-import { searchPlaylists, playlistTracksFull, similarArtists, type DzFull } from "./deezer";
+import { searchPlaylists, playlistTracksFull, similarArtists, artistTracksFull, type DzFull } from "./deezer";
 import { readTasteCopy } from "./taste";
 import { readProfile } from "./profile";
 import { readFeedback, liked, norm, trackKey } from "./feedback";
 import { STYLE_TAGS } from "./reco";
-import { MAX_COUNT, MAX_STYLES, momentOf, stylesOf, promptLabel, type Mix } from "./moments";
+import { MAX_COUNT, MAX_STYLES, MAX_ARTISTS, momentOf, stylesOf, promptLabel, type Mix } from "./moments";
 import { debug, warn } from "./log";
 
 export type GTrack = DzFull & {
   why?: string;          // « Ton artiste », « Proche de tes goûts »…
   locked?: boolean;      // gardé quand on régénère
+  chosen?: boolean;      // titre d'un artiste demandé (mode Artiste) : pas de limite de titres par artiste
   sp?: string | null;    // id Spotify (trouvé à l'export) ; null = introuvable sur Spotify
 };
 // `style` : ancien format (un seul style), encore lu pour les playlists déjà préparées.
-export type Prompt = { moment: string; styles?: string[]; style?: string; count: number; mix: Mix };
+// `artists` : artistes demandés (mode Artiste) ; la playlist contient alors leurs titres à eux.
+export type Prompt = { moment: string; styles?: string[]; style?: string; artists?: string[]; count: number; mix: Mix };
 export type Draft = {
   id: string;
   name: string;
@@ -64,6 +66,7 @@ export function cleanTrack(v: unknown): GTrack | null {
     ...(str(t.isrc, 20) ? { isrc: str(t.isrc, 20) } : {}),
     ...(str(t.why, 120) ? { why: str(t.why, 120) } : {}),
     ...(t.locked ? { locked: true } : {}),
+    ...(t.chosen ? { chosen: true } : {}),
     ...(typeof t.sp === "string" && /^[A-Za-z0-9]{22}$/.test(t.sp) ? { sp: t.sp } : t.sp === null ? { sp: null } : {}),
   };
 }
@@ -74,8 +77,10 @@ export function cleanPrompt(v: unknown): Prompt | null {
   const mix: Mix = p.mix === "mine" || p.mix === "new" ? p.mix : "balanced";
   const count = Math.min(MAX_COUNT, Math.max(5, Math.round(Number(p.count) || 30)));
   const raw = Array.isArray(p.styles) ? p.styles : p.style ? [p.style] : [];
-  const styles = [...new Map(raw.map((s) => str(s, 40).trim()).filter(Boolean).map((s) => [s.toLowerCase(), s])).values()].slice(0, MAX_STYLES);
-  return { moment, count, mix, ...(styles.length ? { styles } : {}) };
+  const uniq = (l: unknown[], max: number) => [...new Map(l.map((s) => str(s, max).trim()).filter(Boolean).map((s) => [s.toLowerCase(), s])).values()];
+  const styles = uniq(raw, 40).slice(0, MAX_STYLES);
+  const artists = uniq(Array.isArray(p.artists) ? p.artists : [], 60).slice(0, MAX_ARTISTS);
+  return { moment, count, mix, ...(styles.length ? { styles } : {}), ...(artists.length ? { artists } : {}) };
 }
 const cleanList = (v: unknown, max: number) => (Array.isArray(v) ? v.map(cleanTrack).filter((t): t is GTrack => !!t).slice(0, max) : []);
 
@@ -112,8 +117,53 @@ async function tasteContext() {
 
 type Cand = GTrack & { score: number; hits: number };
 
+// Candidats : titres des artistes demandés (mode Artiste) et/ou titres du moment (et des styles).
+// Artistes seuls : uniquement leurs titres. Styles + artistes : les deux, en alternance.
 async function candidates(p: Prompt): Promise<Cand[]> {
   const ctx = await tasteContext();
+  const artists = p.artists ?? [];
+  if (!artists.length) return momentCandidates(p, ctx);
+  const [mine, other] = await Promise.all([artistCandidates(p, artists, ctx), stylesOf(p).length ? momentCandidates(p, ctx) : Promise.resolve([])]);
+  // Les styles comptent chacun autant qu'un artiste : 1 artiste + 2 styles ≈ un tiers de titres de l'artiste.
+  const share = artists.length / (artists.length + stylesOf(p).length);
+  const out: Cand[] = []; let n = 0;
+  while (mine.length || other.length) {
+    const c = (n < share * (out.length + 1) ? mine.shift() ?? other.shift() : other.shift() ?? mine.shift())!;
+    if (c.chosen) n++;
+    out.push(c);
+  }
+  return out;
+}
+
+// Titres des artistes demandés, en alternant d'un artiste à l'autre (les plus populaires d'abord, un peu de hasard).
+async function artistCandidates(p: Prompt, artists: string[], ctx: Ctx): Promise<Cand[]> {
+  const albums = artists.length === 1 ? 6 : artists.length === 2 ? 4 : 3; // Deezer : 40 appels / 5 s
+  const t0 = Date.now();
+  const lists = await Promise.all(artists.map((a) => artistTracksFull(a, albums)));
+  const seen = new Set<string>();
+  const groups = lists.map(({ tracks }) => {
+    const out: Cand[] = [];
+    for (const t of tracks) {
+      const k = trackKey(t.artist, t.name);
+      if (seen.has(k) || ctx.rejected.has(k)) continue; // même titre sur plusieurs albums : une seule fois
+      seen.add(k);
+      if (t.ms && (t.ms < 60_000 || t.ms > 12 * 60_000)) continue;
+      if (p.mix === "new" && ctx.knownTracks.has(k)) continue;
+      const { pop, ...rest } = t;
+      out.push({ ...rest, score: pop + Math.random() * 0.6 + (t.preview ? 0.05 : -0.2), hits: 1, why: "Artiste choisi", chosen: true });
+    }
+    return out.sort((a, b) => b.score - a.score);
+  });
+  debug("playlists", `artistes ${artists.map((a, i) => `« ${a} » (${groups[i].length})`).join(", ")} : ${groups.reduce((s, g) => s + g.length, 0)} titres (${Date.now() - t0} ms)`);
+  for (const [i, g] of groups.entries()) if (!g.length) warn("playlists", `aucun titre Deezer pour l'artiste « ${artists[i]} »`);
+  const mixed: Cand[] = [];
+  for (let i = 0; groups.some((g) => g.length); i++) { const c = groups[i % groups.length].shift(); if (c) mixed.push(c); }
+  return mixed;
+}
+
+type Ctx = Awaited<ReturnType<typeof tasteContext>>;
+
+async function momentCandidates(p: Prompt, ctx: Ctx): Promise<Cand[]> {
   const m = momentOf(p.moment);
   const base = m ? m.queries : [p.moment.trim()];
   // Recherches de playlists : le moment, croisé avec le style demandé (ou tes styles, sauf en mode découvertes).
@@ -200,12 +250,13 @@ const FAMILIAR_SHARE: Record<Mix, number> = { mine: 0.7, balanced: 0.35, new: 0 
 function select(all: Cand[], count: number, mix: Mix, taken: GTrack[]) {
   const cap = mix === "mine" ? 3 : 2;
   // Entrelacement familier / nouveau selon la proportion visée (chaque groupe garde son ordre de score).
-  const fam = all.filter((c) => c.why); const other = all.filter((c) => !c.why);
+  // Les titres des artistes demandés gardent leur place (alternance déjà faite dans `candidates`).
+  const fam = all.filter((c) => c.why && !c.chosen); const other = all.filter((c) => !c.why && !c.chosen);
   const share = FAMILIAR_SHARE[mix];
-  const cands: Cand[] = []; let nFam = 0;
-  while (fam.length || other.length) {
-    const wantFam = nFam < share * (cands.length + 1);
-    const c = (wantFam ? fam.shift() ?? other.shift() : other.shift() ?? fam.shift())!;
+  const cands: Cand[] = []; let nFam = 0; let n = 0;
+  for (const c0 of all) {
+    if (c0.chosen) { cands.push(c0); continue; }
+    const c = (nFam < share * ++n ? fam.shift() ?? other.shift() : other.shift() ?? fam.shift())!;
     if (c.why) nFam++;
     cands.push(c);
   }
@@ -214,7 +265,7 @@ function select(all: Cand[], count: number, mix: Mix, taken: GTrack[]) {
   const picked: GTrack[] = []; const rest: GTrack[] = [];
   for (const c of cands) {
     const a = norm(firstArtist(c.artist));
-    if (picked.length < count && (per.get(a) ?? 0) < cap) { picked.push(strip(c)); per.set(a, (per.get(a) ?? 0) + 1); }
+    if (picked.length < count && (c.chosen || (per.get(a) ?? 0) < cap)) { picked.push(strip(c)); per.set(a, (per.get(a) ?? 0) + 1); }
     else rest.push(strip(c));
   }
   return { picked, pool: rest.slice(0, 150) };

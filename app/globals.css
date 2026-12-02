@@ -660,6 +660,14 @@ kbd { font-family: inherit; font-size: 0.74rem; font-weight: 700; padding: 1px 6
 .gp-suggest button { text-align: left; padding: 8px 12px; border: none; border-radius: 9px; background: transparent; color: var(--ink); font: inherit; font-size: 0.92rem; cursor: pointer; }
 .gp-suggest button:hover { background: var(--surface); }
 .gp-suggest button.custom { color: var(--accent-hover); font-weight: 600; }
+/* Bascule « Style / Artiste » dans le champ (comme dans Découvrir) ; pastille d'artiste en neutre */
+.gp-field > .gp-kind { display: inline-flex; flex-shrink: 0; padding: 3px; margin-right: 4px; border-radius: 10px; background: var(--surface-hover); }
+.gp-kind button { height: 30px; border: none; background: transparent; color: var(--muted); font: inherit; font-size: 0.85rem; font-weight: 600; padding: 0 11px; border-radius: 8px; cursor: pointer; transition: color 0.15s ease, background 0.15s ease; }
+.gp-kind button:hover { color: var(--ink); }
+.gp-kind button.on { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px rgba(23, 24, 43, 0.15); }
+.gp-field > .gp-style-chip.artist { background: var(--surface-hover); color: var(--ink); }
+.gp-suggest-head { margin: 2px 12px 4px; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.gp-check { text-align: left; margin-top: -6px; }
 
 /* ---------- Historique ---------- */
 .hist-tiles { display: grid; grid-template-columns: repeat(5, 1fr); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }

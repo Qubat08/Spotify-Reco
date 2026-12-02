@@ -29,7 +29,9 @@ export async function POST(req: NextRequest) {
       const prompt = cleanPrompt(body.prompt);
       if (!prompt) return NextResponse.json({ error: "Dis pour quel moment (ex. courir, travailler, dîner)." }, { status: 400 });
       const draft = await generateDraft(prompt);
-      if (!draft.tracks.length) return NextResponse.json({ draft, error: "Deezer n'a rien trouvé pour ce moment : essaie d'autres mots." });
+      if (!draft.tracks.length) return NextResponse.json({ draft, error: prompt.artists?.length && !prompt.styles?.length
+        ? "Deezer n'a trouvé aucun titre de cet artiste (ou tu les connais déjà tous en mode Découvertes)."
+        : "Deezer n'a rien trouvé pour ce moment : essaie d'autres mots." });
       return NextResponse.json({ draft });
     }
     if (body?.action === "regenerate" && body.id) {

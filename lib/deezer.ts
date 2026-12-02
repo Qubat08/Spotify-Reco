@@ -240,6 +240,26 @@ export async function searchTracksFull(query: string, limit = 12): Promise<DzFul
   return (d?.data ?? []).filter(playable).map(full);
 }
 
+// Titres d'un artiste choisi (page « Playlists », mode Artiste) : ses titres populaires puis ceux de quelques
+// albums au hasard, uniquement ceux dont il est l'artiste principal. pop = 1 pour le plus populaire, 0 hors classement.
+export async function artistTracksFull(name: string, albums = 4): Promise<{ name: string; tracks: (DzFull & { pop: number })[] }> {
+  const id = await artistId(name);
+  if (!id) return { name, tracks: [] };
+  type DzAlbum = { id: number; title: string; cover_medium?: string };
+  const [top, albs] = await Promise.all([
+    call<{ data?: DzRich[] }>(`artist/${id}/top?limit=100`),
+    call<{ data?: DzAlbum[] }>(`artist/${id}/albums?limit=100`),
+  ]);
+  const own = (t: DzRich) => playable(t) && t.artist.id === id;
+  const topList = (top?.data ?? []).filter(own);
+  const tracks = topList.map((t, i) => ({ ...full(t), pop: 1 - i / Math.max(topList.length, 1) }));
+  const lists = await Promise.all(pick(albs?.data ?? [], albums).map((a) => call<{ data?: DzRich[] }>(`album/${a.id}/tracks?limit=50`).then((d) => ({ a, ts: d?.data ?? [] }))));
+  for (const { a, ts } of lists) for (const t of ts) {
+    if (own(t)) tracks.push({ ...full({ ...t, album: { id: a.id, title: a.title, cover_medium: a.cover_medium } }), pop: 0 });
+  }
+  return { name: topList[0]?.artist.name ?? name, tracks };
+}
+
 // Les liens d'extraits Deezer expirent au bout de quelques jours : on en redemande un frais.
 export async function trackFull(id: number): Promise<DzFull | null> {
   const d = await call<DzRich>(`track/${id}`);
