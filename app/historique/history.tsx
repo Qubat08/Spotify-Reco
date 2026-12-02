@@ -1,6 +1,6 @@
 "use client";
 // Historique des découvertes : statistiques par style, artistes préférés et liste filtrable des réponses.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { Action, HistoryView } from "@/lib/history";
 import { usePlayer } from "../player";
@@ -31,7 +31,23 @@ function when(iso: string) {
 }
 
 export default function History({ view }: { view: HistoryView }) {
-  const { current, playing, play } = usePlayer();
+  const { current, playing, playPreview } = usePlayer();
+  // Lecture = extrait Deezer de 30 s (jamais le titre complet Spotify). Lien trouvé une fois puis gardé.
+  const previews = useRef(new Map<string, { preview: string; dz: number } | null>());
+  const [playMsg, setPlayMsg] = useState<string | null>(null);
+  async function listen(t: { id: string; name: string; artist: string; album: string; url: string; image: string | null }) {
+    setPlayMsg(null);
+    let p = previews.current.get(t.id);
+    if (p === undefined) {
+      const dz = t.id.startsWith("dz:") ? Number(t.id.slice(3)) : null;
+      const qs = dz ? `dz=${dz}` : `artist=${encodeURIComponent(t.artist)}&name=${encodeURIComponent(t.name)}`;
+      const d = await fetch(`/api/reco/preview?${qs}`).then((r) => r.json()).catch(() => null);
+      p = d?.preview ? { preview: d.preview as string, dz: Number(d.dz ?? dz) } : null;
+      if (d) previews.current.set(t.id, p); // erreur réseau : on réessaiera au prochain clic
+    }
+    if (!p) { setPlayMsg(`Pas d'extrait disponible pour « ${t.name} ».`); return; }
+    playPreview({ ...t, preview: p.preview, dz: p.dz } as Parameters<typeof playPreview>[0]);
+  }
   const [action, setAction] = useState<Action | "all">("all");
   const [style, setStyle] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -130,6 +146,7 @@ export default function History({ view }: { view: HistoryView }) {
                 <button className="chip-x" aria-label="Tous les styles" onClick={() => setStyle(null)}>✕</button></span>
             )}
           </div>
+          {playMsg && <p className="tag-msg flash" role="status">{playMsg}</p>}
           {page.length ? (
             <div className="tracks">
               {page.map((e, i) => {
@@ -137,7 +154,7 @@ export default function History({ view }: { view: HistoryView }) {
                 const isCurrent = current?.id === e.id;
                 return (
                   <div key={`${e.at}-${e.id}-${e.action}`} className={`track no-rank hist-row ${isCurrent ? "active" : ""}`} role="button" tabIndex={0}
-                    onClick={() => play(tracks[i], tracks)} onKeyDown={(k) => { if (k.key === "Enter") play(tracks[i], tracks); }}>
+                    onClick={() => listen(tracks[i])} onKeyDown={(k) => { if (k.key === "Enter") listen(tracks[i]); }}>
                     <span className="cover-wrap">
                       {e.image ? <img className="cover" src={e.image} alt="" /> : <span className="cover" />}
                       <span className="cover-play">{isCurrent && playing ? "❚❚" : "▶"}</span>
