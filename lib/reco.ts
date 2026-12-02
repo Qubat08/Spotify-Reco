@@ -7,7 +7,7 @@ import { readTaste, fmt, type Taste, type TasteTrack, type Track } from "./taste
 import { readProfile } from "./profile";
 import { readFeedback, updateFeedback, liked, norm, trackKey, type Feedback } from "./feedback";
 import { readLibrary, type Library } from "./library";
-import { similarTracks, similarArtists, artistTopTracks, artistTags, tagTopTracks, tagTopArtists, tagSimilar, recoSource, freshTrack, type DzInfo } from "./deezer";
+import { similarTracks, similarArtists, artistTopTracks, artistCatalog, artistTags, tagTopTracks, tagTopArtists, tagSimilar, recoSource, freshTrack, type DzInfo } from "./deezer";
 import { debug, warn } from "./log";
 import { readPlaylistSeed, type PlaylistSeed } from "./playlistSeed";
 
@@ -135,36 +135,16 @@ function playlistJobs(seed: PlaylistSeed, adventure: number): Promise<Candidate[
   return jobs;
 }
 
-/* ---------- Mode « par artiste » : uniquement autour d'un artiste choisi ----------
- *  1. radio Deezer de l'artiste (titres du même univers, d'autres artistes) ;
- *  2. artistes proches → leurs titres phares (plus loin quand on est aventureux) ;
- *  3. quelques titres de l'artiste lui-même (sauf si on veut beaucoup de nouveauté). */
+/* ---------- Mode « par artiste » : uniquement les titres de l'artiste choisi ----------
+ * Son catalogue Deezer (titres populaires + titres d'albums tirés au hasard), sans ceux que tu connais déjà.
+ * Peu aventureux : d'abord ses titres populaires ; très aventureux : plutôt les titres moins connus. */
 function artistJobs(artist: string, adventure: number): Promise<Candidate[]>[] {
-  const label = `Autour de ${artist}`;
-  const jobs: Promise<Candidate[]>[] = [];
-  jobs.push(similarTracks(artist, "", 40).then((list) => list.map((x) => ({
-    name: x.name, artist: x.artist, dz: x.dz, sameArtistOk: true, kind: "track" as const,
-    score: 0.9 + (x.match ?? 0) * 0.4 + Math.random() * 0.3,
-    why: `${label} · dans le même univers`,
-  }))));
-  jobs.push((async () => {
-    const sims = await similarArtists(artist, 25);
-    const zone = adventure <= 2 ? sims.slice(0, 8) : adventure >= 4 ? sims.slice(6, 25) : sims.slice(0, 15);
-    const tops = await Promise.all(pick(zone, 5).map((p) => artistTopTracks(p.name, 6).then((ts) => ({ p, ts }))));
-    return tops.flatMap(({ p, ts }) => pick(ts, 2).map((t) => ({
-      name: t.name, artist: t.artist, dz: t.dz, sameArtistOk: true, kind: "near" as const,
-      score: 0.8 + p.match * 0.3 + Math.random() * 0.3,
-      why: `${label} · artiste proche`,
-    })));
-  })());
-  if (adventure <= 3) {
-    jobs.push(artistTopTracks(artist, 15).then((ts) => pick(ts, 3).map((t) => ({
-      name: t.name, artist: t.artist, dz: t.dz, sameArtistOk: true, kind: "artist" as const,
-      score: 0.6 + Math.random() * 0.3,
-      why: `${label} · un de ses titres`,
-    }))));
-  }
-  return jobs;
+  const popular = (5 - adventure) / 4; // 1 = titres connus d'abord, 0 = au hasard dans le catalogue
+  return [artistCatalog(artist, adventure >= 4 ? 6 : 4).then(({ name, tracks }) => tracks.map((t) => ({
+    name: t.name, artist: t.artist, dz: t.dz, sameArtistOk: true, kind: "artist" as const,
+    score: popular * t.pop + (1 - popular) * Math.random() * 0.8 + Math.random() * 0.3,
+    why: t.album ? `${name} · album « ${t.album} »` : name,
+  })))];
 }
 
 /* ---------- Mode « par style » : ce style, mais pour toi ---------- */
@@ -349,7 +329,7 @@ export async function candidates(token: string, count = 8, exclude: Set<string> 
     const key = trackKey(c.artist, c.name); const ak = norm(c.artist);
     if (known.has(key) || seen.has(key) || bannedArtists.has(ak)) continue;
     if (!focused && knownArtists.has(ak) && !(c.sameArtistOk && adventure <= 2)) continue; // le but : de nouveaux artistes
-    if ((perArtist.get(ak) ?? 0) >= 1) continue;
+    if (!chosenArtist && (perArtist.get(ak) ?? 0) >= 1) continue; // varier les artistes (sauf mode « par artiste »)
     seen.add(key); perArtist.set(ak, 1); filtered.push(c);
     if (filtered.length >= count * 3) break;
   }

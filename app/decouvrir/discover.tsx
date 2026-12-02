@@ -416,8 +416,8 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     <>
       <section className="hero discover-hero">
         <span className="eyebrow">Découvrir</span>
-        <h1>{playlist ? <>J&apos;enrichis <span className="gradient-text">{playlist.name}</span></> : artistName(style) ? <>Autour de <span className="gradient-text">{artistName(style)}</span></> : style ? <>Découvertes <span className="gradient-text">{style}</span></> : <>Ta <span className="gradient-text">prochaine découverte</span></>}</h1>
-        <p>{playlist ? "Des titres dans l'esprit de cette playlist, qui n'y sont pas encore. Ajoute ceux qui te plaisent d'un clic." : artistName(style) ? "Uniquement autour de cet artiste : des artistes proches, sa radio Deezer et quelques-uns de ses titres." : style ? "Ce style, choisi pour toi : des artistes proches de tes goûts et des pépites à découvrir." : "Écoute, puis dis-moi si tu aimes. Chaque réponse affine les propositions suivantes."}</p>
+        <h1>{playlist ? <>J&apos;enrichis <span className="gradient-text">{playlist.name}</span></> : artistName(style) ? <>Les titres de <span className="gradient-text">{artistName(style)}</span></> : style ? <>Découvertes <span className="gradient-text">{style}</span></> : <>Ta <span className="gradient-text">prochaine découverte</span></>}</h1>
+        <p>{playlist ? "Des titres dans l'esprit de cette playlist, qui n'y sont pas encore. Ajoute ceux qui te plaisent d'un clic." : artistName(style) ? "Uniquement ses titres à lui, ceux que tu ne connais pas encore : ses titres populaires puis le reste de ses albums." : style ? "Ce style, choisi pour toi : des artistes proches de tes goûts et des pépites à découvrir." : "Écoute, puis dis-moi si tu aimes. Chaque réponse affine les propositions suivantes."}</p>
       </section>
 
       <section className="style-picker">
@@ -489,7 +489,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
           </div>
         )}
         {!loading && error && <div className="card"><p className="error">{error}</p></div>}
-        {!loading && !error && !reco && pause === null && !longPause && <div className="card"><p>Plus de propositions pour le moment{playlist ? " pour cette playlist" : artistName(style) ? " autour de cet artiste" : style ? " dans ce style" : ""}. Essaie un autre style ou reviens plus tard.</p></div>}
+        {!loading && !error && !reco && pause === null && !longPause && <div className="card"><p>Plus de propositions pour le moment{playlist ? " pour cette playlist" : artistName(style) ? " pour cet artiste (tu connais peut-être déjà tous ses titres)" : style ? " dans ce style" : ""}. Essaie un autre style ou reviens plus tard.</p></div>}
         {!loading && reco && (
           <div className={`disc-card ${anim}`} key={reco.dz ?? reco.id}>
             <div className="disc-cover-wrap" onClick={listen}>
