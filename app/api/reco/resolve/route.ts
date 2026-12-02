@@ -2,7 +2,7 @@
 // Une recherche au plus par titre, gardée sur disque (y compris « introuvable »).
 import { NextRequest, NextResponse } from "next/server";
 import { getAccessToken } from "@/lib/session";
-import { resolveReco, type Reco } from "@/lib/reco";
+import { resolveReco, SpotifyDownError, type Reco } from "@/lib/reco";
 import { RateLimitError } from "@/lib/spotify";
 import { debug, warn } from "@/lib/log";
 
@@ -20,6 +20,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(reco ? { reco } : { notFound: true });
   } catch (e) {
     if (e instanceof RateLimitError) { warn("api", `/api/reco/resolve → recherche Spotify en pause ${e.retryAfter} s`); return NextResponse.json({ error: e.message, retryAfter: e.retryAfter }, { status: 429 }); }
+    if (e instanceof SpotifyDownError) return NextResponse.json({ error: e.message }, { status: 503 });
     console.error("[api] /api/reco/resolve → erreur :", e instanceof Error ? e.stack ?? e.message : e);
     return NextResponse.json({ error: String(e) }, { status: 500 });
   }

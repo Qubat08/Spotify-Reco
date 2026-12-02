@@ -180,6 +180,13 @@ export async function spotifyFetch(method: string, route: string, token: string,
     } finally {
       release();
     }
+    // Panne passagère côté Spotify (500/502/503/504) sur une lecture : on réessaie (2 fois, 1 puis 3 s).
+    // Jamais sur une écriture (un ajout pourrait être fait deux fois).
+    if (method === "GET" && res.status >= 500 && attempt < 2) {
+      console.warn(`[spotify] ${res.status} sur ${name} : nouvel essai dans ${attempt ? 3 : 1} s`);
+      await sleep(attempt ? 3000 : 1000);
+      continue;
+    }
     if (res.status !== 429) return res;
     const retryAfter = Math.max(1, Number(res.headers.get("Retry-After")) || 2);
     sp.stats.limited++;
