@@ -14,7 +14,7 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 ![Deezer](https://img.shields.io/badge/Deezer-API-a238ff?logo=deezer&logoColor=white)
 ![Réalisé par IA](https://img.shields.io/badge/R%C3%A9alis%C3%A9%20par-IA%20(Claude)-d97757?logo=anthropic&logoColor=white)
 
-<img src="docs/screenshots/decouvrir.jpg" alt="Page Découvrir" width="760">
+<a href="docs/screenshots/decouvrir.jpg"><img src="docs/screenshots/apercu/decouvrir.jpg" alt="Page Découvrir" width="480"></a>
 
 <sub>Captures réalisées avec des données fictives (artistes et titres inventés).</sub>
 
@@ -57,22 +57,24 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 
 ## 📸 Aperçu
 
+Clique sur une capture pour voir la page entière.
+
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/connexion.jpg" alt="Connexion"><p align="center"><b>Connexion</b><br><sub>Un clic pour connecter ton compte Spotify.</sub></p></td>
-    <td width="50%"><img src="docs/screenshots/questions.jpg" alt="Questions de départ"><p align="center"><b>Questions de départ</b><br><sub>Tes styles, ce que tu bannis, ton goût de l'aventure.</sub></p></td>
+    <td width="50%" valign="top"><a href="docs/screenshots/connexion.jpg"><img src="docs/screenshots/apercu/connexion.jpg" alt="Connexion" width="100%"></a><p align="center"><b>Connexion</b><br><sub>Un clic pour connecter ton compte Spotify.</sub></p></td>
+    <td width="50%" valign="top"><a href="docs/screenshots/questions.jpg"><img src="docs/screenshots/apercu/questions.jpg" alt="Questions de départ" width="100%"></a><p align="center"><b>Questions de départ</b><br><sub>Tes styles, ce que tu bannis, ton goût de l'aventure.</sub></p></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/style.jpg" alt="Découverte par style"><p align="center"><b>Découverte par style</b><br><sub>Ici le jazz, en partant de tes goûts.</sub></p></td>
-    <td><img src="docs/screenshots/playlist.jpg" alt="Ajout à une playlist"><p align="center"><b>Ajout à une playlist</b><br><sub>Recherche, nouvelle playlist ou Titres likés.</sub></p></td>
+    <td valign="top"><a href="docs/screenshots/style.jpg"><img src="docs/screenshots/apercu/style.jpg" alt="Découverte par style" width="100%"></a><p align="center"><b>Découverte par style</b><br><sub>Ici le jazz, en partant de tes goûts.</sub></p></td>
+    <td valign="top"><a href="docs/screenshots/playlist.jpg"><img src="docs/screenshots/apercu/playlist.jpg" alt="Ajout à une playlist" width="100%"></a><p align="center"><b>Ajout à une playlist</b><br><sub>Recherche, nouvelle playlist ou Titres likés.</sub></p></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/doublons.jpg" alt="Chasse aux doublons"><p align="center"><b>Chasse aux doublons</b><br><sub>Même fiche en double, remaster, autres versions (live…), avec écoute de chaque version.</sub></p></td>
-    <td><img src="docs/screenshots/doublons-confirmation.jpg" alt="Confirmation du retrait"><p align="center"><b>Confirmation du retrait</b><br><sub>Rien n'est retiré sans ta validation.</sub></p></td>
+    <td valign="top"><a href="docs/screenshots/doublons.jpg"><img src="docs/screenshots/apercu/doublons.jpg" alt="Chasse aux doublons" width="100%"></a><p align="center"><b>Chasse aux doublons</b><br><sub>Même fiche en double, remaster, autres versions (live…), avec écoute de chaque version.</sub></p></td>
+    <td valign="top"><a href="docs/screenshots/doublons-confirmation.jpg"><img src="docs/screenshots/apercu/doublons-confirmation.jpg" alt="Confirmation du retrait" width="100%"></a><p align="center"><b>Confirmation du retrait</b><br><sub>Rien n'est retiré sans ta validation.</sub></p></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/playlists-sur-mesure.jpg" alt="Playlist sur mesure"><p align="center"><b>Playlist sur mesure</b><br><sub>« 15 titres pour courir », rock + électro : préparée dans le site, retouchable, créée sur Spotify d'un clic.</sub></p></td>
-    <td><img src="docs/screenshots/historique.jpg" alt="Historique des découvertes"><p align="center"><b>Historique des découvertes</b><br><sub>Tes réponses par style, tes artistes préférés et la liste complète, filtrable.</sub></p></td>
+    <td valign="top"><a href="docs/screenshots/playlists-sur-mesure.jpg"><img src="docs/screenshots/apercu/playlists-sur-mesure.jpg" alt="Playlist sur mesure" width="100%"></a><p align="center"><b>Playlist sur mesure</b><br><sub>« 15 titres pour courir », rock + électro : préparée dans le site, retouchable, créée sur Spotify d'un clic.</sub></p></td>
+    <td valign="top"><a href="docs/screenshots/historique.jpg"><img src="docs/screenshots/apercu/historique.jpg" alt="Historique des découvertes" width="100%"></a><p align="center"><b>Historique des découvertes</b><br><sub>Tes réponses par style, tes artistes préférés et la liste complète, filtrable.</sub></p></td>
   </tr>
 </table>
 
