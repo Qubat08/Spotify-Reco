@@ -23,6 +23,9 @@ const FILE = path.join(process.cwd(), "data", "library-cache.json");
 const SYNC_EVERY = 10 * 60 * 1000;          // mise à jour partielle
 const FULL_EVERY = 24 * 60 * 60 * 1000;     // relecture complète
 const PLAYLIST_EVERY = 24 * 60 * 60 * 1000; // contenu de la playlist Spotify Reco (complété à chaque ajout)
+// Après un échec (Spotify répond 503, coupure…), on sert le cache sans réessayer pendant ce délai.
+// Sinon chaque carte relançait la lecture complète des likes : appels Spotify gaspillés et ~1,5 s d'attente.
+const RETRY_AFTER_FAIL = 5 * 60 * 1000;
 
 type Store = {
   likedIds: string[];           // du plus récent au plus ancien
@@ -32,7 +35,7 @@ type Store = {
   syncedAt: number; fullAt: number;
   playlist?: { id: string; ids: string[]; keys: string[]; at: number };
 };
-type Mem = { store: Store; lib: Library; saving?: NodeJS.Timeout; syncing?: Promise<void> };
+type Mem = { store: Store; lib: Library; saving?: NodeJS.Timeout; syncing?: Promise<void>; likedFailedAt?: number; plFailedAt?: number };
 const g = globalThis as unknown as { __lib2?: Mem };
 
 function mem(): Mem {
@@ -131,18 +134,20 @@ async function syncPlaylist(token: string, playlistId: string) {
 export async function readLibrary(token: string, playlistId?: string): Promise<Library> {
   const m = mem(); const s = m.store;
   const now = Date.now();
-  const needFull = now - s.fullAt > FULL_EVERY;
-  const needSync = now - s.syncedAt > SYNC_EVERY;
-  const needPl = !!playlistId && (s.playlist?.id !== playlistId || now - s.playlist.at > PLAYLIST_EVERY);
+  const likedPause = !!s.syncedAt && now - (m.likedFailedAt ?? 0) < RETRY_AFTER_FAIL; // cache dispo et échec récent
+  const needFull = !likedPause && now - s.fullAt > FULL_EVERY;
+  const needSync = !likedPause && now - s.syncedAt > SYNC_EVERY;
+  const needPl = !!playlistId && (s.playlist?.id !== playlistId || now - s.playlist.at > PLAYLIST_EVERY)
+    && now - (m.plFailedAt ?? 0) >= RETRY_AFTER_FAIL;
   if ((needFull || needSync || needPl) && !m.syncing) {
     m.syncing = Promise.all([
-      needFull || needSync ? syncLiked(token, needFull).catch((e) => { console.error("Titres likés :", e instanceof Error ? e.message : e); if (!s.syncedAt) throw e; }) : null,
-      needPl ? syncPlaylist(token, playlistId!).catch((e) => console.error("Playlist :", e instanceof Error ? e.message : e)) : null,
+      needFull || needSync ? syncLiked(token, needFull).catch((e) => { m.likedFailedAt = Date.now(); console.error("Titres likés :", e instanceof Error ? e.message : e, "(nouvel essai dans 5 min, cache utilisé)"); if (!s.syncedAt) throw e; }) : null,
+      needPl ? syncPlaylist(token, playlistId!).catch((e) => { m.plFailedAt = Date.now(); console.error("Playlist :", e instanceof Error ? e.message : e); }) : null,
     ]).then(() => {}).finally(() => { m.syncing = undefined; });
   }
   // Première fois : on attend la lecture. Ensuite : on sert le cache tout de suite si la mise à jour traîne.
   if (m.syncing && (!s.syncedAt || needPl)) await m.syncing.catch(() => {});
-  else if (m.syncing) await Promise.race([m.syncing.catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+  else if (m.syncing) await Promise.race([m.syncing.catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
   return m.lib;
 }
 
