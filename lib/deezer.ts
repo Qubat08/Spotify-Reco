@@ -104,6 +104,15 @@ async function artistId(name: string): Promise<number | null> {
   return (list.find((a) => norm(a.name) === want) ?? list[0])?.id ?? null;
 }
 
+// Artiste tapé à la main (mode « par artiste ») : meilleure correspondance + autres propositions.
+export async function findArtist(name: string): Promise<{ found: { name: string; image: string | null } | null; others: string[] }> {
+  const d = await call<{ data?: (DzArtist & { picture_medium?: string; nb_fan?: number })[] }>(`search/artist?q=${q(name)}&limit=6`);
+  const list = d?.data ?? [];
+  const want = norm(name);
+  const best = list.find((a) => norm(a.name) === want) ?? null;
+  return { found: best ? { name: best.name, image: best.picture_medium ?? null } : null, others: list.filter((a) => a !== best).map((a) => a.name).slice(0, 5) };
+}
+
 export async function similarArtists(artist: string, limit = 15): Promise<{ name: string; match: number }[]> {
   const id = await artistId(artist);
   if (!id) return [];
