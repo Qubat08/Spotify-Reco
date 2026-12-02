@@ -85,7 +85,7 @@ export default function History({ view }: { view: HistoryView }) {
                 onClick={() => pickStyle(s.key)} onKeyDown={(e) => { if (e.key === "Enter") pickStyle(s.key); }}
                 title="Afficher seulement ce style dans la liste">
                 <div className="hist-style-name">
-                  <span>{s.kind === "playlist" ? "🎵 " : s.kind === "forYou" ? "✨ " : ""}{s.label}</span>
+                  <span>{s.kind === "playlist" ? "🎵 " : s.kind === "artist" ? "🎤 " : s.kind === "forYou" ? "✨ " : ""}{s.label}</span>
                   <small className="muted">{plural(s.total, "réponse")}{s.add ? ` · ${plural(s.add, "ajout")}` : ""}</small>
                 </div>
                 <div className="hist-track-bar">

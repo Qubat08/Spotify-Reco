@@ -83,7 +83,8 @@ function playlistNames(): Map<string, string> {
   } catch { return new Map(); }
 }
 
-export type StyleKey = { key: string; label: string; kind: "forYou" | "style" | "playlist"; href: string };
+export type StyleKey = { key: string; label: string; kind: "forYou" | "style" | "playlist" | "artist"; href: string };
+const ARTIST_PREFIX = "artiste:";
 
 export function styleOf(e: Pick<HistoryEvent, "style" | "styleName">, names: Map<string, string>): StyleKey {
   const s = e.style?.trim();
@@ -92,6 +93,7 @@ export function styleOf(e: Pick<HistoryEvent, "style" | "styleName">, names: Map
     const id = s.slice(PLAYLIST_PREFIX.length);
     return { key: s, label: names.get(id) ?? e.styleName ?? "Une de tes playlists", kind: "playlist", href: `/decouvrir?playlist=${encodeURIComponent(id)}` };
   }
+  if (s.toLowerCase().startsWith(ARTIST_PREFIX)) return { key: s.toLowerCase(), label: s.slice(ARTIST_PREFIX.length).trim(), kind: "artist", href: `/decouvrir?style=${encodeURIComponent(s)}` };
   return { key: s.toLowerCase(), label: s, kind: "style", href: `/decouvrir?style=${encodeURIComponent(s)}` };
 }
 

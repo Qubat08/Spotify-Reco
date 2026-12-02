@@ -104,6 +104,40 @@ async function artistId(name: string): Promise<number | null> {
   return (list.find((a) => norm(a.name) === want) ?? list[0])?.id ?? null;
 }
 
+// Artiste tapé à la main (mode « par artiste ») : meilleure correspondance + autres propositions.
+export async function findArtist(name: string): Promise<{ found: { name: string; image: string | null } | null; others: string[] }> {
+  const d = await call<{ data?: (DzArtist & { picture_medium?: string; nb_fan?: number })[] }>(`search/artist?q=${q(name)}&limit=6`);
+  const list = d?.data ?? [];
+  const want = norm(name);
+  const best = list.find((a) => norm(a.name) === want) ?? null;
+  return { found: best ? { name: best.name, image: best.picture_medium ?? null } : null, others: list.filter((a) => a !== best).map((a) => a.name).slice(0, 5) };
+}
+
+// Catalogue d'un artiste (mode « par artiste ») : ses titres populaires + ceux de quelques albums au hasard.
+// Uniquement les titres dont il est l'artiste principal. pop = 1 pour le plus populaire, 0 hors classement.
+export async function artistCatalog(name: string, albums = 4): Promise<{ name: string; tracks: { name: string; artist: string; dz?: DzInfo; album: string; pop: number }[] }> {
+  const id = await artistId(name);
+  if (!id) return { name, tracks: [] };
+  type DzAlbum = { id: number; title: string; cover_medium?: string; record_type?: string };
+  const [top, albs] = await Promise.all([
+    call<{ data?: DzTrack[] }>(`artist/${id}/top?limit=100`),
+    call<{ data?: DzAlbum[] }>(`artist/${id}/albums?limit=100`),
+  ]);
+  const own = (t: DzTrack) => t.artist?.id === id;
+  const topList = (top?.data ?? []).filter(own);
+  const realName = topList[0]?.artist.name ?? name;
+  const tracks = topList.map((t, i) => ({ ...asTrack(t), album: t.album?.title ?? "", pop: 1 - i / Math.max(topList.length, 1) }));
+  const picked = pick(albs?.data ?? [], albums);
+  const lists = await Promise.all(picked.map((a) => call<{ data?: DzTrack[] }>(`album/${a.id}/tracks?limit=50`).then((d) => ({ a, ts: d?.data ?? [] }))));
+  for (const { a, ts } of lists) for (const t of ts) {
+    if (!own(t)) continue;
+    const full: DzTrack = { ...t, album: { id: a.id, title: a.title, cover_medium: a.cover_medium } };
+    tracks.push({ ...asTrack(full), album: a.title, pop: 0 });
+  }
+  return { name: realName, tracks };
+}
+const pick = <T,>(a: T[], n: number) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b.slice(0, n); };
+
 export async function similarArtists(artist: string, limit = 15): Promise<{ name: string; match: number }[]> {
   const id = await artistId(artist);
   if (!id) return [];

@@ -45,6 +45,7 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 | 👤 **Tes goûts Spotify** | Artistes et titres du moment, genres dominants et derniers likes, sur l'accueil. |
 | 💚 **J'aime / j'aime pas** | Une carte à la fois sur la page Découvrir. Chaque réponse affine les propositions suivantes, avec la raison affichée (« Parce que tu aimes… »). |
 | 🎨 **Découverte par style** | Pastilles (Indie, Jazz, Électro…) ou n'importe quel style tapé à la main (shoegaze, city pop…). |
+| 🎤 **Découverte par artiste** | Bascule « Artiste » dans le champ de recherche de Découvrir : tape un artiste (vérifié sur Deezer) et Découvrir ne propose que ses titres à lui que tu ne connais pas encore (titres populaires d'abord, puis le reste de ses albums ; plus de titres méconnus si tu aimes l'aventure). L'artiste reste en pastille pour y revenir. |
 | 🎵 **Enrichis ma playlist** | Choisis une de tes playlists Spotify (ex. musiques de film) : Découvrir ne propose que des titres dans son esprit, absents de la playlist, à y ajouter d'un clic. La playlist est lue une fois puis gardée en cache (relue seulement si elle change). |
 | ▶️ **Lecteur intégré** | Chaque carte Découvrir joue l'extrait Deezer de 30 s ; « 🎧 Écouter en entier » lance le titre complet via le Web Playback SDK (Spotify Premium). Lecture automatique des cartes désactivable. |
 | 📂 **Playlists** | Ajout d'un titre ou de tous tes coups de cœur à une playlist existante, à une nouvelle, ou à tes Titres likés. |

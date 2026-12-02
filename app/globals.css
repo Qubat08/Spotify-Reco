@@ -371,7 +371,13 @@ kbd { font-family: inherit; font-size: 0.72rem; padding: 1px 6px; border-radius:
 .chip-x { border: none; background: transparent; color: inherit; cursor: pointer; font-size: 0.7rem; opacity: 0.6; padding: 0 0 0 2px; }
 .chip-x:hover { opacity: 1; }
 .style-search { display: flex; gap: 8px; width: min(520px, 100%); }
-.style-search .input { padding: 11px 16px; border-radius: 999px; }
+.style-search .input { padding: 11px 16px; border-radius: 999px; flex: 1; min-width: 0; }
+.chip.custom.artist { text-transform: none; }
+/* Bascule « Style / Artiste » devant le champ de recherche */
+.search-kind { display: inline-flex; flex-shrink: 0; padding: 3px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); }
+.search-kind button { border: none; background: transparent; color: var(--muted); font: inherit; font-size: 0.85rem; padding: 6px 12px; border-radius: 999px; cursor: pointer; }
+.search-kind button.on { background: var(--accent); color: #07070b; font-weight: 600; }
+@media (max-width: 520px) { .style-search { flex-wrap: wrap; justify-content: center; } }
 .tag-msg { font-size: 0.85rem; color: #ffd9a0; text-align: center; }
 .link-btn { background: none; border: none; color: var(--accent); cursor: pointer; font: inherit; padding: 0 4px; text-decoration: underline; }
 .tag.link { transition: background 0.15s ease, border-color 0.15s ease; }

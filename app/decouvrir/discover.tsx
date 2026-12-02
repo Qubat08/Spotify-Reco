@@ -15,6 +15,10 @@ const CUSTOM_KEY = "spotifyReco.customStyles";
 const PLAYLIST_KEY = "spotifyReco.playlist"; // mode « Enrichis ma playlist » : { id, name }
 const AUTOPLAY_KEY = "spotifyReco.autoplay"; // "0" = ne pas lancer l'écoute de chaque nouvelle carte
 const isDeezerOnly = (r: Reco) => r.id.startsWith("dz:");
+// Mode « par artiste » : le style vaut « artiste:<nom> » (voir lib/reco.ts).
+const ARTIST_PREFIX = "artiste:";
+const artistName = (s: string | null) => (s && s.toLowerCase().startsWith(ARTIST_PREFIX) ? s.slice(ARTIST_PREFIX.length).trim() : null);
+const styleLabel = (s: string) => { const a = artistName(s); return a ? `🎤 ${a}` : s; };
 const sameCard = (a: { id: string; dz?: number } | null, b: Reco) => !!a && (a.id === b.id || (!!b.dz && a.dz === b.dz));
 type Pl = { id: string; name: string };
 const load = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -54,6 +58,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
   const [style, setStyle] = useState<string | null>(initialStyle);
   const [custom, setCustom] = useState<string[]>([]);
   const [typed, setTyped] = useState("");
+  const [searchKind, setSearchKind] = useState<"style" | "artist">("style");
   const [tagCheck, setTagCheck] = useState<{ busy: boolean; msg: string | null; similar: string[] }>({ busy: false, msg: null, similar: [] });
   const [reco, setReco] = useState<Reco | null>(null);
   const recoRef = useRef<Reco | null>(null);
@@ -211,6 +216,22 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     const q = typed.trim();
     if (!q) return;
     setTagCheck({ busy: true, msg: null, similar: [] });
+    if (searchKind === "artist") {
+      try {
+        const r = await apiJson(`/api/reco/artist?q=${encodeURIComponent(q)}`);
+        const others = ((r.others ?? []) as string[]).map((n) => `${ARTIST_PREFIX}${n}`);
+        if (!r.ok) { setTagCheck({ busy: false, msg: `Artiste introuvable sur Deezer : « ${q} ».`, similar: others }); return; }
+        const key = `${ARTIST_PREFIX}${r.name}`;
+        const next = [key, ...custom.filter((c) => c.toLowerCase() !== key.toLowerCase())].slice(0, 8);
+        setCustom(next); save(CUSTOM_KEY, JSON.stringify(next));
+        setTyped("");
+        chooseStyle(key);
+      } catch (e) {
+        console.error("[Découvrir] recherche d'artiste impossible", e);
+        setTagCheck({ busy: false, msg: "Recherche impossible, réessaie.", similar: [] });
+      }
+      return;
+    }
     try {
       const r = await apiJson(`/api/reco/tag?q=${encodeURIComponent(q)}`);
       if (!r.ok) { setTagCheck({ busy: false, msg: `Style introuvable sur Deezer : « ${q} ».`, similar: r.similar ?? [] }); return; }
@@ -395,8 +416,8 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
     <>
       <section className="hero discover-hero">
         <span className="eyebrow">Découvrir</span>
-        <h1>{playlist ? <>J&apos;enrichis <span className="gradient-text">{playlist.name}</span></> : style ? <>Découvertes <span className="gradient-text">{style}</span></> : <>Ta <span className="gradient-text">prochaine découverte</span></>}</h1>
-        <p>{playlist ? "Des titres dans l'esprit de cette playlist, qui n'y sont pas encore. Ajoute ceux qui te plaisent d'un clic." : style ? "Ce style, choisi pour toi : des artistes proches de tes goûts et des pépites à découvrir." : "Écoute, puis dis-moi si tu aimes. Chaque réponse affine les propositions suivantes."}</p>
+        <h1>{playlist ? <>J&apos;enrichis <span className="gradient-text">{playlist.name}</span></> : artistName(style) ? <>Les titres de <span className="gradient-text">{artistName(style)}</span></> : style ? <>Découvertes <span className="gradient-text">{style}</span></> : <>Ta <span className="gradient-text">prochaine découverte</span></>}</h1>
+        <p>{playlist ? "Des titres dans l'esprit de cette playlist, qui n'y sont pas encore. Ajoute ceux qui te plaisent d'un clic." : artistName(style) ? "Uniquement ses titres à lui, ceux que tu ne connais pas encore : ses titres populaires puis le reste de ses albums." : style ? "Ce style, choisi pour toi : des artistes proches de tes goûts et des pépites à découvrir." : "Écoute, puis dis-moi si tu aimes. Chaque réponse affine les propositions suivantes."}</p>
       </section>
 
       <section className="style-picker">
@@ -406,15 +427,20 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
             <button key={s} className={`chip ${style?.toLowerCase() === s.toLowerCase() ? "on" : ""}`} onClick={() => chooseStyle(s)}>{s}</button>
           ))}
           {[...extra, ...customChips].map((c) => (
-            <span key={c} className={`chip custom ${style === c ? "on" : ""}`} onClick={() => chooseStyle(c)} role="button" tabIndex={0}
+            <span key={c} className={`chip custom ${artistName(c) ? "artist" : ""} ${style === c ? "on" : ""}`} onClick={() => chooseStyle(c)} role="button" tabIndex={0}
               onKeyDown={(e) => { if (e.key === "Enter") chooseStyle(c); }}>
-              {c}
-              {customChips.includes(c) && <button className="chip-x" aria-label={`Retirer ${c}`} onClick={(e) => { e.stopPropagation(); removeCustom(c); }}>✕</button>}
+              {styleLabel(c)}
+              {customChips.includes(c) && <button className="chip-x" aria-label={`Retirer ${artistName(c) ?? c}`} onClick={(e) => { e.stopPropagation(); removeCustom(c); }}>✕</button>}
             </span>
           ))}
         </div>
         <form className="style-search" onSubmit={submitTyped}>
-          <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Un autre style ? ex. shoegaze, city pop, french touch…" />
+          <span className="search-kind" role="group" aria-label="Chercher un style ou un artiste">
+            <button type="button" className={searchKind === "style" ? "on" : ""} aria-pressed={searchKind === "style"} onClick={() => { setSearchKind("style"); setTagCheck({ busy: false, msg: null, similar: [] }); }}>Style</button>
+            <button type="button" className={searchKind === "artist" ? "on" : ""} aria-pressed={searchKind === "artist"} onClick={() => { setSearchKind("artist"); setTagCheck({ busy: false, msg: null, similar: [] }); }}>Artiste</button>
+          </span>
+          <input className="input" value={typed} onChange={(e) => setTyped(e.target.value)}
+            placeholder={searchKind === "artist" ? "Un artiste ? ex. Daft Punk, Billie Eilish, Stromae…" : "Un autre style ? ex. shoegaze, city pop, french touch…"} />
           <button className="btn secondary" disabled={tagCheck.busy || !typed.trim()}>{tagCheck.busy ? "…" : "Explorer"}</button>
         </form>
         <div className="pl-picker">
@@ -440,7 +466,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
           <p className="tag-msg">
             {tagCheck.msg}
             {tagCheck.similar.length > 0 && <> Essaie plutôt : {tagCheck.similar.map((s) => (
-              <button key={s} className="link-btn" onClick={() => { setTyped(""); chooseStyle(s); }}>{s}</button>
+              <button key={s} className="link-btn" onClick={() => { setTyped(""); chooseStyle(s); }}>{artistName(s) ?? s}</button>
             ))}</>}
           </p>
         )}
@@ -448,7 +474,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
 
       <section className="discover-stage">
         {flash && <p className="tag-msg flash" role="status">{flash}</p>}
-        {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">{slow ? "Je ménage Spotify, encore un instant…" : `Je cherche des titres ${style ? `« ${style} » ` : ""}pour toi sur Deezer…`}</p></div>}
+        {loading && <div className="disc-card skeleton"><div className="disc-cover" /><p className="muted">{slow ? "Je ménage Spotify, encore un instant…" : `Je cherche des titres ${style ? `« ${artistName(style) ?? style} » ` : ""}pour toi sur Deezer…`}</p></div>}
         {longPause > 0 && (
           <div className="card pause-card">
             <h2>Spotify a mis le site en pause ☕</h2>
@@ -463,7 +489,7 @@ export default function Discover({ initialLikes, styles, initialStyle, initialPl
           </div>
         )}
         {!loading && error && <div className="card"><p className="error">{error}</p></div>}
-        {!loading && !error && !reco && pause === null && !longPause && <div className="card"><p>Plus de propositions pour le moment{playlist ? " pour cette playlist" : style ? " dans ce style" : ""}. Essaie un autre style ou reviens plus tard.</p></div>}
+        {!loading && !error && !reco && pause === null && !longPause && <div className="card"><p>Plus de propositions pour le moment{playlist ? " pour cette playlist" : artistName(style) ? " pour cet artiste (tu connais peut-être déjà tous ses titres)" : style ? " dans ce style" : ""}. Essaie un autre style ou reviens plus tard.</p></div>}
         {!loading && reco && (
           <div className={`disc-card ${anim}`} key={reco.dz ?? reco.id}>
             <div className="disc-cover-wrap" onClick={listen}>
