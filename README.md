@@ -51,8 +51,9 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 | 📂 **Playlists** | Ajout d'un titre ou de tous tes coups de cœur à une playlist existante, à une nouvelle, ou à tes Titres likés. |
 | 🎛️ **Playlist sur mesure** | Page Playlists : « 30 titres pour courir / travailler / dîner… » (moments prêts ou texte libre, un ou plusieurs styles facultatifs, mélange mes artistes / équilibré / découvertes). La playlist est préparée avec Deezer et tes goûts, gardée sur ton PC et retouchable (retirer, glisser-déposer, remplacer, épingler puis régénérer, ajouter un titre). Elle n'est créée (ou mise à jour) sur Spotify que sur ton clic. |
 | 🧹 **Chasse aux doublons** | Page Doublons : repère le même morceau en double dans une playlist ou dans tes titres likés, même sous une autre fiche Spotify (remaster, version single / album, compilation). Les autres versions (live, remix…) sont signalées sans être cochées. Retrait après confirmation, à partir des copies en cache (très peu d'appels Spotify). |
-| 🕘 **Historique des découvertes** | Tout ce que tu as aimé, refusé, passé ou ajouté depuis Découvrir, avec le taux de « j'aime » par style (et par playlist enrichie), tes artistes les plus aimés et une liste filtrable. « Continuer → » relance Découvrir sur un style. Accessible depuis le menu de ta photo de profil, en haut à droite (avec Déconnexion). Aucun appel Spotify. |
+| 🕘 **Historique des découvertes** | Tout ce que tu as aimé, refusé, passé ou ajouté depuis Découvrir, avec le taux de « j'aime » par style (et par playlist enrichie), tes artistes les plus aimés et une liste filtrable. « Continuer → » relance Découvrir sur un style. Accessible depuis le menu de ta photo de profil, en haut à droite (avec le thème et Déconnexion). Aucun appel Spotify. |
 | 🚫 **Pas de doublons** | Les titres déjà likés, déjà dans tes playlists, les styles bannis et les artistes rejetés ne sont jamais proposés. |
+| 🌗 **Thème clair ou sombre** | Au choix dans le menu de ta photo de profil : Clair, Sombre ou Auto (suit le réglage de ton appareil). Mémorisé dans ton navigateur. |
 | ⌨️ **Clavier** | `←` j'aime pas · `→` j'aime · `↓` passer · `espace` écouter. |
 | 🖥️ **Appli Spotify** | Les liens « Ouvrir dans Spotify » ouvrent directement l'application de bureau. |
 
@@ -217,7 +218,7 @@ app/
 ├── playlists/            Playlists sur mesure (génération, retouches, création sur Spotify)
 ├── doublons/             Chasse aux doublons (playlists et titres likés)
 ├── historique/           Historique des découvertes et stats par style
-├── account-menu.tsx      Menu de la photo de profil (Historique, Déconnexion)
+├── account-menu.tsx      Menu de la photo de profil (Historique, thème, Déconnexion)
 ├── player.tsx            Lecteur Web Playback partagé
 └── api/
     ├── auth/             Connexion Spotify (OAuth)

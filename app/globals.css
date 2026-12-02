@@ -429,7 +429,7 @@ kbd { font-family: inherit; font-size: 0.74rem; font-weight: 700; padding: 1px 6
   display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap;
   padding: 36px; border-radius: 26px; background: var(--inverse-bg); color: #fff;
 }
-.discover-cta > div { position: relative; max-width: 560px; }
+.discover-cta > div { position: relative; max-width: min(560px, calc(100% - 200px)); } /* place pour le disque à droite */
 .discover-cta h2 { font-size: 2rem; margin-bottom: 8px; letter-spacing: -0.035em; font-variation-settings: "opsz" 72, "wdth" 92; }
 .discover-cta p { color: rgba(255, 255, 255, 0.72); }
 .discover-cta .eyebrow { display: none; }
@@ -442,7 +442,7 @@ kbd { font-family: inherit; font-size: 0.74rem; font-weight: 700; padding: 1px 6
   opacity: 0.9; pointer-events: none;
 }
 .discover-cta .btn { position: relative; z-index: 1; margin-right: 110px; }
-@media (max-width: 700px) { .discover-cta::after { display: none; } .discover-cta .btn { margin-right: 0; } }
+@media (max-width: 700px) { .discover-cta::after { display: none; } .discover-cta .btn { margin-right: 0; } .discover-cta > div { max-width: none; } }
 
 /* ---------- Choix du style (Découvrir) ---------- */
 .style-picker { margin-top: 28px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
