@@ -32,10 +32,11 @@ export const momentLabel = (text: string) => momentOf(text)?.label ?? text.trim(
 
 export const MAX_COUNT = 100;
 export const MAX_STYLES = 4;
+export const MAX_ARTISTS = 4;
 
-// Styles d'une demande (liste, ou ancien champ unique) et libellé « Courir · Rock + Électro ».
+// Styles d'une demande (liste, ou ancien champ unique) et libellé « Courir · Rock + Électro + Daft Punk ».
 export const stylesOf = (p: { styles?: string[]; style?: string }) => p.styles ?? (p.style ? [p.style] : []);
-export const promptLabel = (p: { moment: string; styles?: string[]; style?: string }) => {
-  const s = stylesOf(p);
+export const promptLabel = (p: { moment: string; styles?: string[]; style?: string; artists?: string[] }) => {
+  const s = [...stylesOf(p), ...(p.artists ?? [])];
   return `${momentLabel(p.moment)}${s.length ? ` · ${s.join(" + ")}` : ""}`;
 };

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Draft, GTrack, Prompt } from "@/lib/genPlaylist";
 import type { ExportJob } from "@/lib/genExport";
 import type { TasteTrack } from "@/lib/taste";
-import { MOMENTS, MIXES, MAX_COUNT, MAX_STYLES, momentLabel, promptLabel, type Mix } from "@/lib/moments";
+import { MOMENTS, MIXES, MAX_COUNT, MAX_STYLES, MAX_ARTISTS, momentLabel, promptLabel, type Mix } from "@/lib/moments";
 import { usePlayer } from "../player";
 
 type D = Draft & { job?: ExportJob | null };
@@ -27,7 +27,7 @@ async function api(url: string, init?: RequestInit & { json?: unknown }) {
   return d;
 }
 
-export default function Builder({ initialDrafts, styles }: { initialDrafts: D[]; styles: string[] }) {
+export default function Builder({ initialDrafts, styles, artists }: { initialDrafts: D[]; styles: string[]; artists: string[] }) {
   const [drafts, setDrafts] = useState<D[]>(initialDrafts);
   const [openId, setOpenId] = useState<string | null>(initialDrafts[0]?.id ?? null);
   const [busy, setBusy] = useState<string | null>(null); // « generate », « regenerate », « refill »…
@@ -89,7 +89,7 @@ export default function Builder({ initialDrafts, styles }: { initialDrafts: D[];
 
   return (
     <>
-      <NewForm styles={styles} busy={busy === "generate"} onGenerate={generate} error={error} />
+      <NewForm styles={styles} artists={artists} busy={busy === "generate"} onGenerate={generate} error={error} />
       {drafts.length > 0 && (
         <section className="section">
           <div className="section-head"><h2>Tes playlists préparées</h2><span className="muted">gardées sur ton PC</span></div>
@@ -118,35 +118,78 @@ export default function Builder({ initialDrafts, styles }: { initialDrafts: D[];
 }
 
 /* ---------- Nouvelle playlist ---------- */
-function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: boolean; error: string | null; onGenerate: (p: Prompt) => void }) {
+type Kind = "style" | "artist";
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+function NewForm({ styles, artists, busy, error, onGenerate }: { styles: string[]; artists: string[]; busy: boolean; error: string | null; onGenerate: (p: Prompt) => void }) {
   const [moment, setMoment] = useState("");
   // Texte libre pendant la saisie (sinon « 1 » devenait 5 avant de pouvoir taper « 10 ») ; borné à la validation.
   const [countText, setCountText] = useState("30");
   const count = Math.min(MAX_COUNT, Math.max(5, Math.round(Number(countText) || 30)));
-  // Plusieurs styles : pastilles dans le champ (Entrée, virgule ou choix dans la liste pour ajouter).
+  // Styles et artistes : pastilles dans le même champ, avec la bascule Style / Artiste (comme dans Découvrir).
+  // Entrée, virgule ou choix dans la liste pour ajouter. Un artiste tapé à la main est d'abord vérifié sur Deezer.
+  const [kind, setKind] = useState<Kind>("style");
   const [picked, setPicked] = useState<string[]>([]);
+  const [pickedArtists, setPickedArtists] = useState<string[]>([]);
   const [typed, setTyped] = useState("");
-  const full = picked.length >= MAX_STYLES;
-  const addStyle = (s: string) => {
-    const v = s.trim().replace(/,+$/, "").trim();
-    if (v && !full && !picked.some((p) => p.toLowerCase() === v.toLowerCase())) setPicked((ps) => [...ps, v]);
-    setTyped("");
-  };
-  // Suggestions : styles connus contenant la saisie, et la saisie elle-même si c'est un style perso.
+  const [check, setCheck] = useState<{ busy: boolean; msg: string | null; others: string[] }>({ busy: false, msg: null, others: [] });
+  const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
-  const q = typed.trim().toLowerCase();
-  const known = styles.filter((s) => !picked.some((p) => p.toLowerCase() === s.toLowerCase()) && (!q || s.toLowerCase().includes(q))).slice(0, 8);
-  // Le style tapé tel quel passe en dernier quand des styles connus correspondent (sinon en premier).
-  const custom = q && !styles.some((s) => s.toLowerCase() === q) ? [{ value: typed.trim(), custom: true }] : [];
-  const suggestions = [...known.map((value) => ({ value, custom: false })), ...custom];
-  const allStyles = typed.trim() && !full ? [...picked, typed.trim()] : picked; // un style tapé sans Entrée compte aussi
-  const [mix, setMix] = useState<Mix>("balanced");
-  const ok = moment.trim().length > 0 && !busy;
-  const submit = (e?: React.FormEvent) => {
-    e?.preventDefault(); setCountText(String(count));
-    if (typed.trim()) addStyle(typed);
-    if (ok) onGenerate({ moment: moment.trim(), count, mix, ...(allStyles.length ? { styles: allStyles } : {}) });
+  const isArtist = kind === "artist";
+  const list = isArtist ? pickedArtists : picked;
+  const full = list.length >= (isArtist ? MAX_ARTISTS : MAX_STYLES);
+  const addStyle = (v: string) => {
+    if (v && picked.length < MAX_STYLES && !picked.some((p) => same(p, v))) setPicked((ps) => [...ps, v]);
   };
+  const addArtistName = (v: string) => {
+    if (v && pickedArtists.length < MAX_ARTISTS && !pickedArtists.some((p) => same(p, v))) setPickedArtists((ps) => [...ps, v]);
+  };
+  const clearCheck = () => setCheck({ busy: false, msg: null, others: [] });
+  // Artiste tapé : ceux de tes goûts passent tels quels, les autres sont vérifiés sur Deezer (nom exact + propositions).
+  async function checkArtist(v: string): Promise<string | null> {
+    const mine = artists.find((a) => same(a, v));
+    if (mine) return mine;
+    setCheck({ busy: true, msg: null, others: [] });
+    const r = await api(`/api/reco/artist?q=${encodeURIComponent(v)}`).catch(() => ({ error: "Le site ne répond pas." }));
+    if (r.ok) { clearCheck(); return r.name as string; }
+    setCheck({ busy: false, msg: r.error ? `Vérification impossible : ${r.error}` : `Artiste introuvable sur Deezer : « ${v} ».`, others: [...new Map(((r.others ?? []) as string[]).filter((o) => !pickedArtists.some((p) => same(p, o))).map((o) => [o.toLowerCase(), o])).values()] });
+    return null;
+  }
+  async function add(raw: string) {
+    const v = raw.trim().replace(/,+$/, "").trim();
+    setTyped("");
+    if (!v || full) return;
+    if (!isArtist) { addStyle(v); return; }
+    const name = await checkArtist(v);
+    if (name) addArtistName(name);
+    else { setTyped(v); setOpen(false); } // la liste masquerait le message « introuvable »
+  }
+  const switchKind = (k: Kind) => { setKind(k); setTyped(""); clearCheck(); inputRef.current?.focus(); };
+  // Suggestions : styles (ou tes artistes) contenant la saisie, et la saisie elle-même si elle n'y est pas.
+  const q = typed.trim().toLowerCase();
+  const source = isArtist ? artists : styles;
+  const known = source.filter((s) => !list.some((p) => same(p, s)) && (!q || s.toLowerCase().includes(q))).slice(0, 8);
+  // Ce qui est tapé tel quel passe en dernier quand des propositions correspondent (sinon en premier).
+  const custom = q && !source.some((s) => s.toLowerCase() === q) ? [{ value: typed.trim(), custom: true }] : [];
+  const suggestions = [...known.map((value) => ({ value, custom: false })), ...custom];
+  const [mix, setMix] = useState<Mix>("balanced");
+  const ok = moment.trim().length > 0 && !busy && !check.busy;
+  const submit = async (e?: React.FormEvent) => {
+    e?.preventDefault(); setCountText(String(count));
+    if (!ok) return;
+    let styleList = picked; let artistList = pickedArtists;
+    const t = typed.trim();
+    if (t && !full) { // un style ou un artiste tapé sans Entrée compte aussi
+      if (!isArtist) { addStyle(t); styleList = [...picked, t]; setTyped(""); }
+      else { const name = await checkArtist(t); if (!name) return; addArtistName(name); artistList = [...pickedArtists, name]; setTyped(""); }
+    }
+    onGenerate({ moment: moment.trim(), count, mix, ...(styleList.length ? { styles: styleList } : {}), ...(artistList.length ? { artists: artistList } : {}) });
+  };
+  const mixHint = MIXES.find((m) => m.id === mix)?.hint;
+  const who = pickedArtists.join(", ");
+  const hint = !pickedArtists.length ? mixHint
+    : !picked.length ? `Uniquement les titres de ${who} : les plus populaires d'abord, puis d'autres titres de ${pickedArtists.length > 1 ? "leurs" : "ses"} albums.${mix === "new" ? " Sans ceux que tu connais déjà." : ""}`
+    : `Les titres de ${who} alternent avec ceux ${picked.length > 1 ? "des styles choisis" : "du style choisi"}. ${mixHint}`;
   return (
     <form className="card gp-form" onSubmit={submit}>
       <div className="gp-sentence">
@@ -163,31 +206,43 @@ function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: 
         ))}
       </div>
       <div className="gp-bar-row">
-        <div className="gp-field gp-style" onMouseDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).tagName === "SPAN") { e.preventDefault(); e.currentTarget.querySelector("input")?.focus(); } }}>
-          <span>Styles</span>
+        <div className="gp-field gp-style" onMouseDown={(e) => { if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains("gp-style-chip")) { e.preventDefault(); inputRef.current?.focus(); } }}>
+          <span className="gp-kind" role="group" aria-label="Ajouter un style ou un artiste">
+            {(["style", "artist"] as const).map((k) => (
+              <button type="button" key={k} className={kind === k ? "on" : ""} aria-pressed={kind === k}
+                onMouseDown={(e) => e.preventDefault()} onClick={() => switchKind(k)}>{k === "style" ? "Style" : "Artiste"}</button>
+            ))}
+          </span>
           {picked.map((s) => (
-            <span key={s} className="gp-style-chip">{s}
+            <span key={`s-${s}`} className="gp-style-chip">{s}
               <button type="button" className="chip-x" aria-label={`Retirer ${s}`} onClick={() => setPicked((ps) => ps.filter((p) => p !== s))}>✕</button>
+            </span>
+          ))}
+          {pickedArtists.map((a) => (
+            <span key={`a-${a}`} className="gp-style-chip artist" title="Uniquement les titres de cet artiste">🎤 {a}
+              <button type="button" className="chip-x" aria-label={`Retirer ${a}`} onClick={() => setPickedArtists((ps) => ps.filter((p) => p !== a))}>✕</button>
             </span>
           ))}
           {!full && (
             // Pas de <datalist> : son rendu varie selon le navigateur (texte fantôme superposé à la saisie).
-            <input value={typed} placeholder={typed ? "" : picked.length ? "+ un autre" : "tous"} maxLength={40} autoComplete="off"
-              size={Math.max(8, typed.length + 1)} aria-label="Ajouter un style"
+            <input ref={inputRef} value={typed} maxLength={isArtist ? 50 : 40} autoComplete="off" readOnly={check.busy}
+              placeholder={check.busy ? "Vérification…" : typed ? "" : isArtist ? (pickedArtists.length ? "+ un autre" : "ex. Daft Punk") : picked.length ? "+ un autre" : "tous"}
+              size={Math.max(isArtist && !pickedArtists.length ? 11 : 8, typed.length + 1)} aria-label={isArtist ? "Ajouter un artiste" : "Ajouter un style"}
               onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}
-              onChange={(e) => { const v = e.target.value; if (v.endsWith(",")) addStyle(v); else { setTyped(v); setOpen(true); } }}
+              onChange={(e) => { const v = e.target.value; if (check.msg) clearCheck(); if (v.endsWith(",")) void add(v); else { setTyped(v); setOpen(true); } }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && typed.trim()) { e.preventDefault(); addStyle(typed); }
-                else if (e.key === "Backspace" && !typed && picked.length) setPicked((ps) => ps.slice(0, -1));
+                if (e.key === "Enter" && typed.trim()) { e.preventDefault(); void add(typed); }
+                else if (e.key === "Backspace" && !typed && list.length) (isArtist ? setPickedArtists : setPicked)((ps) => ps.slice(0, -1));
                 else if (e.key === "Escape") setOpen(false);
               }} />
           )}
-          {open && !full && suggestions.length > 0 && (
+          {open && !full && !check.busy && suggestions.length > 0 && (
             <div className="gp-suggest" role="listbox">
+              {isArtist && known.length > 0 && <p className="gp-suggest-head">Tes artistes</p>}
               {suggestions.map((s) => (
                 <button type="button" key={s.value} role="option" aria-selected={false} className={s.custom ? "custom" : ""}
-                  onMouseDown={(e) => { e.preventDefault(); addStyle(s.value); }}>
-                  {s.custom ? <>+ Ajouter « {s.value} »</> : s.value}
+                  onMouseDown={(e) => { e.preventDefault(); if (s.custom) void add(s.value); else { setTyped(""); (isArtist ? addArtistName : addStyle)(s.value); } }}>
+                  {s.custom ? <>+ Ajouter « {s.value} »</> : isArtist ? <>🎤 {s.value}</> : s.value}
                 </button>
               ))}
             </div>
@@ -199,7 +254,12 @@ function NewForm({ styles, busy, error, onGenerate }: { styles: string[]; busy: 
         </div>
         <button className="btn gp-go" disabled={!ok}>{busy ? "Préparation…" : "Générer la playlist"}</button>
       </div>
-      <p className="gp-hint">{MIXES.find((m) => m.id === mix)?.hint} Préparée avec Deezer et tes goûts : aucun appel Spotify avant la création.</p>
+      {check.msg && (
+        <p className="tag-msg gp-check">{check.msg}{check.others.length > 0 && <> Tu voulais dire :{" "}
+          {check.others.map((o) => <button type="button" key={o} className="link-btn" onClick={() => { setTyped(""); clearCheck(); addArtistName(o); }}>{o}</button>)}</>}
+        </p>
+      )}
+      <p className="gp-hint">{hint} Préparée avec Deezer et tes goûts : aucun appel Spotify avant la création.</p>
       {error && <p className="error">{error}</p>}
     </form>
   );
