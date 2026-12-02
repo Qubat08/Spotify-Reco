@@ -14,7 +14,7 @@ Un site perso, qui tourne en local, pour découvrir des titres d'artistes que tu
 ![Deezer](https://img.shields.io/badge/Deezer-API-a238ff?logo=deezer&logoColor=white)
 ![Réalisé par IA](https://img.shields.io/badge/R%C3%A9alis%C3%A9%20par-IA%20(Claude)-d97757?logo=anthropic&logoColor=white)
 
-<a href="docs/screenshots/decouvrir.jpg"><img src="docs/screenshots/apercu/decouvrir.jpg" alt="Page Découvrir" width="480"></a>
+<a href="docs/screenshots/decouvrir.jpg?v=2"><img src="docs/screenshots/apercu/decouvrir.jpg?v=2" alt="Page Découvrir" width="480"></a>
 
 <sub>Captures réalisées avec des données fictives (artistes et titres inventés).</sub>
 
