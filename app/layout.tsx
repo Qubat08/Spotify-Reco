@@ -1,10 +1,10 @@
 import "./globals.css";
 import { cookies } from "next/headers";
-import { Figtree } from "next/font/google";
+import { Bricolage_Grotesque } from "next/font/google";
 import { PlayerProvider } from "./player";
 
-// Police géométrique et ronde, proche de l'esprit des applis musicales (fichiers servis par le site lui-même).
-const font = Figtree({ subsets: ["latin"], weight: ["400", "500", "600", "700", "800", "900"], variable: "--font-sans", display: "swap" });
+// Une seule famille, à largeur et taille optique variables : serrée et dense pour les titres, aérée pour le texte.
+const font = Bricolage_Grotesque({ subsets: ["latin"], axes: ["opsz", "wdth"], variable: "--font-sans", display: "swap" });
 
 export const metadata = { title: "Spotify Reco", description: "Découvre de nouveaux artistes selon tes goûts" };
 
