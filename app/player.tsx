@@ -117,6 +117,7 @@ type Ctx = { current: TasteTrack | null; playing: boolean; preview: boolean;
 const PlayerContext = createContext<Ctx>({ current: null, playing: false, preview: false, play: () => {}, playPreview: () => {}, pause: () => {} });
 export const usePlayer = () => useContext(PlayerContext);
 
+const RELINK = "Reconnexion du lecteur Spotify…";
 const NOTICES: Record<string, { text: string; reconnect?: boolean }> = {
   init: { text: "Ton navigateur ne permet pas la lecture complète : lecture d'extraits de 30 s." },
   auth: { text: "Reconnecte Spotify pour écouter les titres en entier (extraits de 30 s en attendant).", reconnect: true },
@@ -164,7 +165,23 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
     pending.current = null;
   }, []);
 
+  // Spotify « oublie » parfois l'appareil du navigateur (veille du PC, longue inactivité, réseau coupé) :
+  // la demande de lecture répond alors 404 « Device not found ». On réenregistre le lecteur, puis on rejoue
+  // le titre dès qu'il est prêt (une seule fois par titre).
+  const relinked = useRef<string | null>(null);
+  const relink = useCallback((t: TasteTrack) => {
+    relinked.current = t.id;
+    pending.current = t;
+    sdk.deviceId = null;
+    switchMode("loading");
+    setNotice({ text: RELINK });
+    sdk.player?.disconnect();
+    void sdk.player?.connect();
+    setTimeout(() => { if (!sdk.deviceId && pending.current?.id === t.id) setNotice({ text: "Le lecteur Spotify ne répond plus : recharge la page pour l'écouter en entier." }); }, 12000);
+  }, []);
+
   const playOnSdk = useCallback(async (t: TasteTrack) => {
+    if (!sdk.deviceId) { if (relinked.current !== t.id) relink(t); else pending.current = t; return; } // appareil perdu (« not_ready »)
     try {
       // Un seul appel Spotify par titre, passé par le serveur (compté et protégé par le budget d'appels).
       const res = await fetch("/api/player/play", {
@@ -174,11 +191,14 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
       });
       if (res.status === 429) { const d = await res.json().catch(() => ({})); setNotice({ text: `Spotify demande une petite pause : réessaie dans ${d.retryAfter ?? "quelques"} s.` }); }
       else if (res.status === 401 || res.status === 403) goEmbed("auth", t);
+      else if (res.status === 404 && relinked.current !== t.id) relink(t);
+      else if (res.status === 404) setNotice({ text: "Spotify ne trouve pas le lecteur du site : recharge la page puis réessaie." });
+      else if (res.ok || res.status === 202) { relinked.current = null; setNotice((n) => (n?.text === RELINK ? null : n)); }
       else if (!res.ok && res.status !== 202) setNotice({ text: `Lecture impossible (${res.status}). Réessaie dans un instant.` });
     } catch {
       setNotice({ text: "Lecture impossible : connexion à Spotify perdue.", reconnect: true });
     }
-  }, [goEmbed]);
+  }, [goEmbed, relink]);
 
   // Branche ce composant sur le lecteur unique (sans jamais en créer un second).
   useEffect(() => {
