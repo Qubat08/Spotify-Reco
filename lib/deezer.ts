@@ -265,3 +265,11 @@ export async function trackFull(id: number): Promise<DzFull | null> {
   const d = await call<DzRich>(`track/${id}`);
   return d && playable(d) ? full(d) : null;
 }
+
+// Enregistrement exact d'après son ISRC (page Doublons : chaque version a son propre extrait).
+// Jamais servi depuis le cache : le lien d'extrait doit être neuf.
+export async function trackByIsrc(isrc: string): Promise<DzFull | null> {
+  if (!/^[A-Za-z0-9]{12}$/.test(isrc)) return null;
+  const d = await call<DzRich>(`track/isrc:${isrc.toUpperCase()}`, true);
+  return d && playable(d) && d.preview ? full(d) : null;
+}

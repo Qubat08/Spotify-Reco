@@ -7,6 +7,7 @@ import type { Analysis } from "@/lib/dedupe";
 import type { DupEntry, DupGroup, DupKind } from "@/lib/duplicates";
 import type { TasteTrack } from "@/lib/taste";
 import { usePlayer } from "../player";
+import { findPreview } from "../previewLookup";
 
 type State = { status: "loading" | "done" | "error"; analysis?: Analysis; error?: string; reconnect?: boolean };
 
@@ -201,8 +202,15 @@ const asTrack = (e: DupEntry): TasteTrack => ({ id: e.id!, name: e.name, artist:
   url: `https://open.spotify.com/track/${e.id}`, image: e.image ?? null });
 
 function Group({ g, liked, sel, toggle }: { g: DupGroup; liked: boolean; sel: Set<string>; toggle: (k: string) => void }) {
-  const { current, playing, play } = usePlayer();
+  const { current, playing, preview, play, playPreview } = usePlayer();
   const queue = g.entries.map(asTrack);
+  // ▶ = extrait Deezer de 30 s de cette version exacte (ISRC), aucun appel Spotify ; sans extrait, le titre complet.
+  const listen = async (e: DupEntry) => {
+    if (current?.id === e.id && !preview) { play(asTrack(e), queue); return; } // titre complet en cours : pause / lecture
+    const p = await findPreview({ id: e.id ?? `local:${e.pos}`, name: e.name, artist: e.artist, isrc: e.isrc });
+    if (p) playPreview({ ...asTrack(e), id: e.id ?? `local:${e.pos}`, preview: p.preview, dz: p.dz } as TasteTrack);
+    else if (e.id) play(asTrack(e), queue);
+  };
   return (
     <div className="dup-group">
       <div className="dup-group-head">
@@ -217,8 +225,8 @@ function Group({ g, liked, sel, toggle }: { g: DupGroup; liked: boolean; sel: Se
           <label key={k} className={`dup-entry${out ? " out" : ""}${on ? " active" : ""}`}>
             <input type="checkbox" checked={out} onChange={() => toggle(k)} />
             <button type="button" className="dup-play" aria-label={`${on && playing ? "Pause" : "Écouter"} : ${e.name}`}
-              title={on && playing ? "Pause" : "Écouter cette version"}
-              onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); play(asTrack(e), queue); }}>
+              title={on && playing ? "Pause" : "Écouter un extrait de 30 s de cette version"}
+              onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); void listen(e); }}>
               {e.image ? <img src={e.image} alt="" /> : null}
               <span>{on && playing ? "❚❚" : "▶"}</span>
             </button>
@@ -231,6 +239,8 @@ function Group({ g, liked, sel, toggle }: { g: DupGroup; liked: boolean; sel: Se
               </span>
             </span>
             <span className={`dup-action${out ? " out" : ""}`}>{out ? "À retirer" : "Gardé"}</span>
+            <button type="button" className="ctrl dup-full" disabled={!e.id} title="Écouter en entier (Spotify)" aria-label={`Écouter en entier : ${e.name}`}
+              onClick={(ev) => { ev.preventDefault(); ev.stopPropagation(); play(asTrack(e), queue.filter((x) => x.id)); }}>🎧</button>
             <a className="track-open" href={`spotify:track:${e.id}`} title="Ouvrir dans Spotify" onClick={(ev) => ev.stopPropagation()}>↗</a>
           </label>
         );

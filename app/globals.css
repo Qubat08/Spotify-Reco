@@ -571,6 +571,8 @@ kbd { font-family: inherit; font-size: 0.74rem; font-weight: 700; padding: 1px 6
 .dup-action { font-size: 0.78rem; color: var(--ok); white-space: nowrap; font-weight: 600; }
 .dup-action.out { color: var(--danger); }
 .dup-entry .track-open { opacity: 0.6; }
+.dup-full { width: 30px; height: 30px; font-size: 0.85rem; flex: none; opacity: 0.6; }
+.dup-entry:hover .dup-full:not(:disabled) { opacity: 1; }
 .dup-entry:hover .track-open { opacity: 1; }
 .dup-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 4px 8px; }
 .dup-foot .muted { font-size: 0.82rem; }
