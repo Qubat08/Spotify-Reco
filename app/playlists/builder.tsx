@@ -8,6 +8,8 @@ import type { ExportJob } from "@/lib/genExport";
 import type { TasteTrack } from "@/lib/taste";
 import { MOMENTS, MIXES, MAX_COUNT, MAX_STYLES, MAX_ARTISTS, momentLabel, promptLabel, type Mix } from "@/lib/moments";
 import { usePlayer } from "../player";
+import Picker, { resultText } from "../decouvrir/picker";
+import type { AddTrack } from "@/lib/targets";
 
 type D = Draft & { job?: ExportJob | null };
 const key = (t: GTrack) => `${t.artist.toLowerCase()}|${t.name.toLowerCase()}`;
@@ -284,6 +286,12 @@ function Editor({ d, busy, edit, action, onDelete, setJob, onExported, flush, to
   const [over, setOver] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
   const preview = usePreview(d, edit, toast);
+  // « Ajouter à une playlist… » (titres likés, une de tes playlists, une nouvelle) : même fenêtre que Découvrir.
+  const [picker, setPicker] = useState<GTrack | null>(null);
+  const openPicker = async (t: GTrack) => {
+    const sp = await preview.ensureSp(t);
+    if (sp) setPicker({ ...t, sp });
+  };
 
   const setTracks = (ts: GTrack[], pool = d.pool) => edit({ tracks: ts, pool });
   const move = (from: number, to: number) => {
@@ -334,6 +342,8 @@ function Editor({ d, busy, edit, action, onDelete, setJob, onExported, flush, to
 
   return (
     <section className="section card gp-editor">
+      {picker && <Picker tracks={[{ id: picker.sp!, name: picker.name, artist: picker.artist, image: picker.image, url: `https://open.spotify.com/track/${picker.sp}` } as AddTrack]}
+        title={`Ajouter « ${picker.name} » à…`} onClose={() => setPicker(null)} onDone={(r) => { setPicker(null); toast(resultText(r)); }} />}
       <div className="gp-head">
         <input className="gp-name" value={d.name} maxLength={100} aria-label="Nom de la playlist" disabled={locked}
           onChange={(e) => edit({ name: e.target.value })} />
@@ -382,6 +392,9 @@ function Editor({ d, busy, edit, action, onDelete, setJob, onExported, flush, to
               <button type="button" className="ctrl gp-full" disabled={t.sp === null || preview.finding === t.dz}
                 title={t.sp === null ? "Introuvable sur Spotify" : t.sp ? "Écouter en entier (Spotify)" : "Écouter en entier : cherche le titre sur Spotify (1 recherche) puis le joue"}
                 aria-label={`Écouter en entier : ${t.name}`} onClick={() => preview.full(t)}>{preview.finding === t.dz ? "…" : "🎧"}</button>
+              <button type="button" className="ctrl gp-full" disabled={t.sp === null || preview.finding === t.dz}
+                title={t.sp === null ? "Introuvable sur Spotify" : "Ajouter à une playlist… (titres likés, une de tes playlists)"}
+                aria-label={`Ajouter ${t.name} à une playlist`} onClick={() => openPicker(t)}>＋</button>
               <span className="gp-actions">
                 <button className={`ctrl${t.locked ? " pinned" : ""}`} disabled={locked} title={t.locked ? "Désépingler" : "Épingler : gardé si tu régénères"}
                   onClick={() => setTracks(tracks.map((x, k) => (k === i ? { ...x, locked: !x.locked || undefined } : x)))}>📌</button>
@@ -483,7 +496,8 @@ function AddSearch({ inList, onAdd, preview }: { inList: Set<string>; onAdd: (t:
  * Par défaut : extrait Deezer de 30 s (aucun appel Spotify) ; un lien d'extrait expiré est redemandé à Deezer
  * par le lecteur. « Écouter en entier » : titre complet sur Spotify (une recherche Spotify au plus si le titre
  * n'a pas encore été retrouvé, gardée ensuite dans la playlist). Sans extrait Deezer : titre complet. */
-type Preview = { playing: boolean; isOn: (t: GTrack) => boolean; toggle: (t: GTrack, index?: number) => void; full: (t: GTrack) => void; finding: number | null };
+type Preview = { playing: boolean; isOn: (t: GTrack) => boolean; toggle: (t: GTrack, index?: number) => void; full: (t: GTrack) => void;
+  ensureSp: (t: GTrack) => Promise<string | null>; finding: number | null };
 const previewId = (t: GTrack) => `dz:${t.dz}`;
 const asPreview = (t: GTrack, preview: string | null) => ({ id: previewId(t), dz: t.dz, name: t.name, artist: t.artist, album: t.album,
   url: `https://www.deezer.com/track/${t.dz}`, image: t.image, preview });
@@ -493,6 +507,21 @@ function usePreview(d: D, edit: EditorProps["edit"], toast: (s: string) => void)
   const [finding, setFinding] = useState<number | null>(null);
   const spQueue = () => tracksRef.current.filter((x) => x.sp).map(asSpotify);
   const setSp = (dz: number, sp: string) => edit({ tracks: tracksRef.current.map((x) => (x.dz === dz ? { ...x, sp } : x)) });
+  // Id Spotify du titre : déjà connu, sinon une recherche Spotify (gardée sur disque et dans la playlist).
+  async function ensureSp(t: GTrack): Promise<string | null> {
+    if (t.sp) return t.sp;
+    if (t.sp === null) { toast(`« ${t.name} » est introuvable sur Spotify.`); return null; }
+    setFinding(t.dz);
+    try {
+      const r = await api("/api/reco/resolve", { method: "POST", json: { track: { id: previewId(t), name: t.name, artist: t.artist, album: t.album,
+        url: `https://www.deezer.com/track/${t.dz}`, image: t.image, why: "", dz: t.dz } } });
+      if (r.reco?.id) { setSp(t.dz, r.reco.id); return r.reco.id as string; }
+      toast(r.notFound ? `« ${t.name} » est introuvable sur Spotify.`
+        : r.retryAfter ? `Spotify demande une petite pause : réessaie dans ${r.retryAfter} s.` : `Recherche Spotify impossible : ${r.error ?? "réessaie"}.`);
+    } catch { toast("Recherche Spotify impossible, réessaie."); }
+    finally { setFinding(null); }
+    return null;
+  }
   return {
     playing: player.playing,
     finding,
@@ -511,20 +540,9 @@ function usePreview(d: D, edit: EditorProps["edit"], toast: (s: string) => void)
       else toast(`Pas d'extrait disponible pour « ${t.name} » : essaie « Écouter en entier ».`);
     },
     full: async (t) => {
-      if (t.sp) { player.play(asSpotify(t), spQueue()); return; }
-      if (t.sp === null) { toast(`« ${t.name} » est introuvable sur Spotify.`); return; }
-      setFinding(t.dz);
-      try {
-        const r = await api("/api/reco/resolve", { method: "POST", json: { track: { id: previewId(t), name: t.name, artist: t.artist, album: t.album,
-          url: `https://www.deezer.com/track/${t.dz}`, image: t.image, why: "", dz: t.dz } } });
-        if (r.reco?.id) {
-          setSp(t.dz, r.reco.id);
-          const found = { ...t, sp: r.reco.id as string };
-          player.play(asSpotify(found), [...spQueue().filter((x) => x.id !== found.sp), asSpotify(found)]);
-        } else if (r.notFound) { toast(`« ${t.name} » est introuvable sur Spotify.`); }
-        else toast(r.retryAfter ? `Spotify demande une petite pause : réessaie dans ${r.retryAfter} s.` : `Recherche Spotify impossible : ${r.error ?? "réessaie"}.`);
-      } catch { toast("Recherche Spotify impossible, réessaie."); }
-      setFinding(null);
+      const sp = await ensureSp(t);
+      if (sp) player.play(asSpotify({ ...t, sp }), [...spQueue().filter((x) => x.id !== sp), asSpotify({ ...t, sp })]);
     },
+    ensureSp,
   };
 }
