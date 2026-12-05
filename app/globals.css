@@ -622,6 +622,8 @@ kbd { font-family: inherit; font-size: 0.74rem; font-weight: 700; padding: 1px 6
 .gp-actions { display: flex; gap: 2px; opacity: 0.35; transition: opacity 0.15s ease; }
 .gp-track:hover .gp-actions, .gp-actions:focus-within { opacity: 1; }
 .gp-actions .ctrl { width: 30px; height: 30px; font-size: 0.85rem; }
+.gp-full { width: 30px; height: 30px; font-size: 0.85rem; opacity: 0.6; }
+.gp-track:hover .gp-full:not(:disabled), .gp-full:focus-visible { opacity: 1; }
 .gp-actions .ctrl:hover:not(:disabled) { color: var(--ink); background: var(--surface-hover); }
 .gp-actions .ctrl.pinned { opacity: 1; background: var(--warn-soft); }
 .gp-actions .ctrl:not(.pinned):first-child { filter: grayscale(1); }
