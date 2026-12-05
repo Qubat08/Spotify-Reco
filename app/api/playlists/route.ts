@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   try {
     if (body?.action === "generate") {
       const prompt = cleanPrompt(body.prompt);
-      if (!prompt) return NextResponse.json({ error: "Dis pour quel moment (ex. courir, travailler, dîner)." }, { status: 400 });
+      if (!prompt) return NextResponse.json({ error: "Indique un moment (ex. courir, travailler), un style ou un artiste." }, { status: 400 });
       const draft = await generateDraft(prompt);
       if (!draft.tracks.length) return NextResponse.json({ draft, error: prompt.artists?.length && !prompt.styles?.length
         ? "Deezer n'a trouvé aucun titre de cet artiste (ou tu les connais déjà tous en mode Découvertes)."

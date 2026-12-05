@@ -173,7 +173,8 @@ function NewForm({ styles, artists, busy, error, onGenerate }: { styles: string[
   const custom = q && !source.some((s) => s.toLowerCase() === q) ? [{ value: typed.trim(), custom: true }] : [];
   const suggestions = [...known.map((value) => ({ value, custom: false })), ...custom];
   const [mix, setMix] = useState<Mix>("balanced");
-  const ok = moment.trim().length > 0 && !busy && !check.busy;
+  // Moment facultatif : il faut au moins un moment, un style ou un artiste (« 30 titres de Daft Punk »).
+  const ok = (moment.trim().length > 0 || picked.length > 0 || pickedArtists.length > 0 || typed.trim().length > 0) && !busy && !check.busy;
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault(); setCountText(String(count));
     if (!ok) return;
@@ -196,13 +197,13 @@ function NewForm({ styles, artists, busy, error, onGenerate }: { styles: string[
         <input className="input gp-count" type="number" min={5} max={MAX_COUNT} value={countText} aria-label="Nombre de titres"
           onChange={(e) => setCountText(e.target.value)} onBlur={() => setCountText(String(count))} />
         <span>titres pour</span>
-        <input className="input gp-moment" value={moment} placeholder="courir, travailler, un dîner entre amis…" maxLength={60}
-          onChange={(e) => setMoment(e.target.value)} aria-label="Pour quel moment ?" />
+        <input className="input gp-moment" value={moment} placeholder="(facultatif) courir, travailler, un dîner…" maxLength={60}
+          onChange={(e) => setMoment(e.target.value)} aria-label="Pour quel moment ? (facultatif)" />
       </div>
       <div className="chips">
         {MOMENTS.map((m) => (
           <button type="button" key={m.id} className={`chip${momentLabel(moment).toLowerCase() === m.label.toLowerCase() ? " on" : ""}`}
-            onClick={() => setMoment(m.label)}>{m.emoji} {m.label}</button>
+            onClick={() => setMoment(momentLabel(moment).toLowerCase() === m.label.toLowerCase() ? "" : m.label)}>{m.emoji} {m.label}</button>
         ))}
       </div>
       <div className="gp-bar-row">
