@@ -38,5 +38,6 @@ export const MAX_ARTISTS = 4;
 export const stylesOf = (p: { styles?: string[]; style?: string }) => p.styles ?? (p.style ? [p.style] : []);
 export const promptLabel = (p: { moment: string; styles?: string[]; style?: string; artists?: string[] }) => {
   const s = [...stylesOf(p), ...(p.artists ?? [])];
-  return `${momentLabel(p.moment)}${s.length ? ` · ${s.join(" + ")}` : ""}`;
+  // Le moment est facultatif (« 30 titres de Daft Punk ») : « Daft Punk » seul.
+  return [momentLabel(p.moment), s.join(" + ")].filter(Boolean).join(" · ") || "Ma playlist";
 };

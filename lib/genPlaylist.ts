@@ -72,14 +72,14 @@ export function cleanTrack(v: unknown): GTrack | null {
 }
 export function cleanPrompt(v: unknown): Prompt | null {
   const p = v as Record<string, unknown>;
-  const moment = str(p?.moment, 60).trim();
-  if (!moment) return null;
+  const moment = str(p?.moment, 60).trim(); // facultatif, s'il y a au moins un style ou un artiste
   const mix: Mix = p.mix === "mine" || p.mix === "new" ? p.mix : "balanced";
   const count = Math.min(MAX_COUNT, Math.max(5, Math.round(Number(p.count) || 30)));
   const raw = Array.isArray(p.styles) ? p.styles : p.style ? [p.style] : [];
   const uniq = (l: unknown[], max: number) => [...new Map(l.map((s) => str(s, max).trim()).filter(Boolean).map((s) => [s.toLowerCase(), s])).values()];
   const styles = uniq(raw, 40).slice(0, MAX_STYLES);
   const artists = uniq(Array.isArray(p.artists) ? p.artists : [], 60).slice(0, MAX_ARTISTS);
+  if (!moment && !styles.length && !artists.length) return null;
   return { moment, count, mix, ...(styles.length ? { styles } : {}), ...(artists.length ? { artists } : {}) };
 }
 const cleanList = (v: unknown, max: number) => (Array.isArray(v) ? v.map(cleanTrack).filter((t): t is GTrack => !!t).slice(0, max) : []);
@@ -165,7 +165,9 @@ type Ctx = Awaited<ReturnType<typeof tasteContext>>;
 
 async function momentCandidates(p: Prompt, ctx: Ctx): Promise<Cand[]> {
   const m = momentOf(p.moment);
-  const base = m ? m.queries : [p.moment.trim()];
+  const free = p.moment.trim();
+  // Sans moment (« 30 titres de rock ») : on cherche les playlists du style seul, et quelques variantes.
+  const base = m ? m.queries : free ? [free] : ["", "best of", "top"];
   // Recherches de playlists : le moment, croisé avec le style demandé (ou tes styles, sauf en mode découvertes).
   const chosenStyles = stylesOf(p);
   const queries = new Set<string>();
@@ -174,11 +176,12 @@ async function momentCandidates(p: Prompt, ctx: Ctx): Promise<Cand[]> {
     // Plus il y a de styles, moins de recherches par style (Deezer : 40 appels / 5 s).
     const per = chosenStyles.length === 1 ? 3 : chosenStyles.length === 2 ? 2 : 1;
     chosenStyles.forEach((s, i) => {
-      for (const b of [base[0], ...shuffle(base.slice(1))].slice(0, per)) { const qq = `${b} ${styleWord(s)}`; queries.add(qq); queryStyle.set(qq, i); }
+      for (const b of [base[0], ...shuffle(base.slice(1))].slice(0, per)) { const qq = `${b} ${styleWord(s)}`.trim(); queries.add(qq); queryStyle.set(qq, i); }
     });
   } else {
     for (const b of [base[0], ...shuffle(base.slice(1)).slice(0, 2)]) queries.add(b);
-    if (p.mix !== "new") for (const s of shuffle(ctx.styles).slice(0, p.mix === "mine" ? 2 : 1)) queries.add(`${base[0]} ${styleWord(s)}`);
+    if (p.mix !== "new") for (const s of shuffle(ctx.styles).slice(0, p.mix === "mine" ? 2 : 1)) queries.add(`${base[0]} ${styleWord(s)}`.trim());
+    queries.delete("");
   }
   // Artistes proches des tiens (pour les mettre en avant) : seulement si on veut du familier.
   const nearJob = p.mix === "new" ? Promise.resolve(new Set<string>())
@@ -197,7 +200,7 @@ async function momentCandidates(p: Prompt, ctx: Ctx): Promise<Cand[]> {
     return ts;
   }));
   let flat = lists.flat();
-  if (!flat.length && chosenStyles.length) { // style + moment trop précis : on retombe sur le moment seul
+  if (!flat.length && chosenStyles.length && free) { // style + moment trop précis : on retombe sur le moment seul
     debug("playlists", `rien pour « ${[...queries].join(" / ")} » : recherche du moment seul`);
     flat = (await Promise.all(base.slice(0, 2).map(async (qq) => {
       const pls = await searchPlaylists(qq);
