@@ -112,9 +112,13 @@ const fmtTime = (ms: number) => { const s = Math.max(0, Math.floor(ms / 1000)); 
 
 /* ---------- Contexte partagé ---------- */
 type Mode = "loading" | "sdk" | "embed";
+// Boutons « précédent / suivant » : ils n'apparaissent que si la page ouverte fournit une liste à parcourir
+// (aujourd'hui : les Playlists sur mesure). La page sait elle-même comment jouer le titre voisin (extrait ou titre complet).
+export type PlayerNav = { has: (currentId: string, dir: 1 | -1) => boolean; go: (currentId: string, dir: 1 | -1) => void };
 type Ctx = { current: TasteTrack | null; playing: boolean; preview: boolean;
-  play: (t: TasteTrack, list: TasteTrack[]) => void; playPreview: (t: TasteTrack) => void; pause: () => void };
-const PlayerContext = createContext<Ctx>({ current: null, playing: false, preview: false, play: () => {}, playPreview: () => {}, pause: () => {} });
+  play: (t: TasteTrack, list?: TasteTrack[]) => void; playPreview: (t: TasteTrack) => void; pause: () => void;
+  setNav: (n: PlayerNav | null) => void };
+const PlayerContext = createContext<Ctx>({ current: null, playing: false, preview: false, play: () => {}, playPreview: () => {}, pause: () => {}, setNav: () => {} });
 export const usePlayer = () => useContext(PlayerContext);
 
 const RELINK = "Reconnexion du lecteur Spotify…";
@@ -141,7 +145,7 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
   const [, tick] = useState(0);
 
   const modeRef = useRef<Mode>("loading");
-  const queue = useRef<TasteTrack[]>([]);
+  const [nav, setNav] = useState<PlayerNav | null>(null);
   const pending = useRef<TasteTrack | null>(null);
   const embedHolder = useRef<HTMLDivElement>(null);
   const currentRef = useRef<TasteTrack | null>(null);
@@ -250,8 +254,8 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
     } else if (modeRef.current === "embed") embed.ctrl?.togglePlay();
   }, [playing]);
 
-  const play = useCallback((t: TasteTrack, list: TasteTrack[]) => {
-    queue.current = list;
+  // Le second paramètre (liste d'origine) n'est plus utilisé : le parcours passe par setNav.
+  const play = useCallback((t: TasteTrack, _list?: TasteTrack[]) => {
     if (currentRef.current?.id === t.id && !previewRef.current) { togglePlay(); return; } // re-clic sur le titre en cours = pause / lecture
     if (previewRef.current) { audioRef.current?.pause(); previewRef.current = false; setPreview(false); setPlaying(false); }
     setCurrent(t);
@@ -302,7 +306,6 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
     a.volume = muted ? 0 : volume;
     previewRef.current = true; setPreview(true);
     setCurrent(t);
-    queue.current = [t];
     setNotice((n) => (n?.reconnect ? n : null));
     setPos({ position: 0, duration: 30000, at: Date.now() });
     a.src = t.preview;
@@ -316,15 +319,7 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
     else if (modeRef.current === "embed" && playingRef.current) embed.ctrl?.togglePlay();
   }, []);
 
-  const step = (dir: 1 | -1) => {
-    const list = queue.current;
-    const i = list.findIndex((x) => x.id === current?.id);
-    const next = list[i + dir];
-    if (next) play(next, list);
-  };
-
   const elapsed = scrub ?? Math.min(pos.duration, pos.position + (playing ? Date.now() - pos.at : 0));
-  const idx = queue.current.findIndex((x) => x.id === current?.id);
 
   const commitSeek = (ms: number) => {
     setScrub(null);
@@ -349,7 +344,7 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
   const shownVol = muted ? 0 : volume;
 
   return (
-    <PlayerContext.Provider value={{ current, playing, preview, play, playPreview, pause }}>
+    <PlayerContext.Provider value={{ current, playing, preview, play, playPreview, pause, setNav }}>
       {children}
       {enabled && (
         <div className={`player-bar ${current || notice ? "open" : ""}`} onPointerUp={releaseFocus}>
@@ -371,11 +366,11 @@ export function PlayerProvider({ children, enabled = true }: { children: React.R
               </div>
               <div className="controls">
                 <div className="buttons">
-                  <button className="ctrl" onClick={() => step(-1)} disabled={idx <= 0} aria-label="Précédent">⏮</button>
+                  {nav && <button className="ctrl" onClick={() => nav.go(current.id, -1)} disabled={!nav.has(current.id, -1)} aria-label="Titre précédent" title="Titre précédent">⏮</button>}
                   <button className="ctrl main" onClick={togglePlay} disabled={mode !== "sdk" && !preview} aria-label={playing ? "Pause" : "Lecture"}>
                     {mode === "loading" && !preview ? "…" : playing ? "❚❚" : "▶"}
                   </button>
-                  <button className="ctrl" onClick={() => step(1)} disabled={idx < 0 || idx >= queue.current.length - 1} aria-label="Suivant">⏭</button>
+                  {nav && <button className="ctrl" onClick={() => nav.go(current.id, 1)} disabled={!nav.has(current.id, 1)} aria-label="Titre suivant" title="Titre suivant">⏭</button>}
                 </div>
                 <div className="progress-row">
                   <span className="time">{fmtTime(elapsed)}</span>

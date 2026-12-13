@@ -522,7 +522,31 @@ function usePreview(d: D, edit: EditorProps["edit"], toast: (s: string) => void)
     finally { setFinding(null); }
     return null;
   }
-  return {
+  // Boutons précédent / suivant du lecteur : parcourent les titres de la playlist ouverte, dans l'ordre affiché.
+  // Extrait en cours → extrait du titre voisin ; titre complet en cours → titre complet du voisin
+  // (les titres introuvables sur Spotify sont alors sautés).
+  const latest = useRef<Preview | null>(null);
+  const fullRef = useRef(false); fullRef.current = !!player.current && !player.preview;
+  const { setNav } = player;
+  useEffect(() => {
+    const at = (id: string) => d.tracks.findIndex((t) => previewId(t) === id || (!!t.sp && t.sp === id));
+    const neighbour = (id: string, dir: 1 | -1) => {
+      const i = at(id);
+      if (i < 0) return -1;
+      for (let k = i + dir; k >= 0 && k < d.tracks.length; k += dir) if (!fullRef.current || d.tracks[k].sp !== null) return k;
+      return -1;
+    };
+    setNav({
+      has: (id, dir) => neighbour(id, dir) >= 0,
+      go: (id, dir) => {
+        const k = neighbour(id, dir);
+        if (k < 0 || !latest.current) return;
+        if (fullRef.current) latest.current.full(d.tracks[k]); else latest.current.toggle(d.tracks[k], k);
+      },
+    });
+  }, [d.tracks, setNav]);
+  useEffect(() => () => setNav(null), [setNav]);
+  const api_: Preview = {
     playing: player.playing,
     finding,
     isOn: (t) => player.current?.id === previewId(t) || (!!t.sp && player.current?.id === t.sp),
@@ -545,4 +569,6 @@ function usePreview(d: D, edit: EditorProps["edit"], toast: (s: string) => void)
     },
     ensureSp,
   };
+  latest.current = api_;
+  return api_;
 }
